@@ -1,3 +1,5 @@
+# gpucc-hip
+
 <p align="center">
   <img src="assets/banner.png" alt="gpucc — compiling C at shader speed" width="100%">
 </p>
@@ -23,7 +25,15 @@
 
 The host CPU does zero C parsing or codegen: it copies deduplicated source bytes to VRAM once, launches the CUDA compiler kernels, and writes the resulting ELF64 objects to disk.
 
-### What It Compiles
+### Radeon RX 9070 XT results
+
+This fork adds a HIP backend for Wave32. On the RX 9070 XT, SQLite 3.47.2 compiled in **88.89 ms** median with a warm daemon. All 14 builds matched GCC on a 10,107-line SQL output check.
+
+For Linux 7.4, GPUCC compiled 571 of the 617 C files in the verified mixed build. GCC supplied the other 46. Three warm builds booted in QEMU and ran SQLite successfully. A GPUCC-only link still fails.
+
+[Measurements, test conditions and limitations](docs/hip.md) | [HIP build instructions](#amd-radeon-rx-9070-xt)
+
+### Upstream CUDA results
 
 Measured on an **NVIDIA RTX 3090** (warm daemon via `gpucc-client`) vs. **31-vCPU AMD EPYC 7H12** (`-j32`):
 
@@ -45,7 +55,7 @@ Also verified bit-identical against `gcc -O2` on **zlib**, **Lua 5.4**, **zstd**
 
 ### AMD Radeon RX 9070 XT
 
-The experimental HIP build targets Wave32 on `gfx1201`. It requires Linux x86-64, an AVX2 host, ROCm with `hipcc`, hipCUB, rocPRIM and a host C compiler for linking. The benchmark numbers above are for CUDA.
+The experimental HIP build targets Wave32 on `gfx1201`. It requires Linux x86-64, an AVX2 host, ROCm with `hipcc`, hipCUB, rocPRIM and a host C compiler for linking. Use the default Arch D backend for the regression suites.
 
 ```bash
 # Only if hipCUB and rocPRIM headers are missing (requires Git with clone --revision)
@@ -56,7 +66,7 @@ make test-hip
 ./build/gpucc-hip hello.c -o hello && ./hello
 ```
 
-On systems with several GPUs, set `HIP_VISIBLE_DEVICES` to the Radeon device index. Set `GPUCC_TRACE=1` for per-stage diagnostics. The HIP scheduler groups work by block index. The frontend and Arch D use `-O1` to work around LLVM 23 code generation issues. Use the default Arch D for the regression suites. Arch C currently fails the kernel features and inline assembly tests.
+On systems with several GPUs, set `HIP_VISIBLE_DEVICES` to the Radeon device index. Set `GPUCC_TRACE=1` for per-stage diagnostics. The HIP scheduler groups work by block index. The frontend and Arch D use `-O1` to work around LLVM 23 code generation issues. Arch C currently fails the kernel features and inline assembly tests.
 
 ### NVIDIA CUDA
 
@@ -137,7 +147,7 @@ Full kernel ABI details, inline-assembly handling, and object accounting are in 
 - [ ] **GPU-native linking**. Move symbol resolution and ELF linking onto the GPU alongside compilation
 - [ ] **Debug symbols**. DWARF (`-g`) emission for `gdb` / profiling
 - [ ] **Better diagnostics**. Source-mapped error messages, warnings, and recovery
-- [ ] **Wider GPU support & tuning**. Optimize across more NVIDIA architectures, and explore AMD GPU support (HIP / ROCm)
+- [ ] **Wider GPU support & tuning**. Optimize across more NVIDIA architectures, and improve HIP support beyond the tested RX 9070 XT
 - [ ] **Expanded test suite**. Broader C conformance tests, fuzzing, and automated regression checks
 - [ ] **C++ support**. Exploratory frontend/IR work for a practical C++ subset
 
