@@ -132,6 +132,8 @@ struct FuncScratch {
     SwitchCaseRec     cases[FC_MAX_CASES];
     SwitchFrame       switches[FC_MAX_SWITCHES];
     LoopFrame         loops[FC_MAX_LOOPS];
+    struct LocalLabel { uint32_t token, depth, owner, id; };
+    LocalLabel local_labels[FC_MAX_SCOPES];
     LabelRec          labels[FC_MAX_LABELS];
     GotoPatch         gotos[FC_MAX_GOTOS];
     uint32_t          ret_patches[FC_MAX_RETS];
@@ -294,6 +296,7 @@ struct FuncCompilerT {
     uint32_t     num_cases;
     uint32_t     switch_depth;
     uint32_t     loop_depth;
+    uint32_t     num_local_labels;
     uint32_t     num_labels;
     uint32_t     num_gotos;
     uint32_t     num_rets;
@@ -508,6 +511,8 @@ struct FuncCompilerT {
     __device__ inline void pop_scope(bool run_cleanups = true, bool reclaim_frame = true) {
         if (scope_depth > 0) {
             scope_depth--;
+            while (num_local_labels && sc->local_labels[num_local_labels - 1].depth > scope_depth)
+                --num_local_labels;
             uint32_t target = sc->scope_base[scope_depth];
             if (run_cleanups && !stmt_terminated && has_cleanup_in(target)) {
                 emit_cleanups_down_to(target);
@@ -1155,6 +1160,22 @@ struct FuncCompilerT {
         }
         // O(1) peel wrapping parentheses `( ... )` using d_match!
         peel_outer_parens(s, e);
+        // GNU headers use literal strcmp conditions to discard invalid macro branches.
+        if (e - s == 7 && cur.kinds[s] == TK_BANG && cur.kinds[s+1] == TK_IDENT &&
+            cur.kinds[s+2] == TK_LPAREN && cur.kinds[s+3] == TK_STR &&
+            cur.kinds[s+4] == TK_COMMA && cur.kinds[s+5] == TK_STR && cur.kinds[s+6] == TK_RPAREN &&
+            dev_streq_cstr(cur.src + cur.offs[s+1], cur.lens[s+1], "__builtin_strcmp")) {
+            const char* x = cur.src + cur.offs[s+3];
+            const char* y = cur.src + cur.offs[s+5];
+            if (x[0] == '"' && y[0] == '"') {
+                uint32_t i = 1, j = 1, xe = cur.lens[s+3] - 1, ye = cur.lens[s+5] - 1;
+                for (;;) {
+                    uint8_t a0 = i >= xe ? 0 : x[i] == '\\' ? (++i, decode_escape_char(x, i, xe)) : x[i++];
+                    uint8_t b0 = j >= ye ? 0 : y[j] == '\\' ? (++j, decode_escape_char(y, j, ye)) : y[j++];
+                    if (a0 != b0 || !a0) { out_val = a0 == b0; return true; }
+                }
+            }
+        }
         if (e - s == 1) {
             uint8_t k0 = __ldg(cur.kinds + s);
             if (k0 == TK_INT || k0 == TK_CHAR) { out_val = (int64_t)__ldg(cur.vals + s); return true; }
@@ -2882,9 +2903,32 @@ struct FuncCompilerT {
         return gen_primary_builtin(k, depth);
     }
 
+    // GNU __label__ gives a name block scope, including in asm goto operands.
+    __device__ void read_local_labels() {
+        while (cur.kind() == TK_IDENT && dev_streq_cstr(cur.src + cur.tok_off(), cur.tok_len(), "__label__")) {
+            ++cur.pos;
+            while (cur.kind() == TK_IDENT) {
+                if (num_local_labels == FC_MAX_SCOPES) { err_code = -1; return; }
+                sc->local_labels[num_local_labels++] = {cur.pos++, scope_depth, cur_inline_id, ++inline_seq};
+                if (!cur.match(TK_COMMA)) break;
+            }
+            cur.match(TK_SEMI);
+        }
+    }
+
+    __device__ uint32_t label_scope(uint32_t off, uint32_t len) const {
+        for (uint32_t i = num_local_labels; i; --i) {
+            const auto& l = sc->local_labels[i - 1];
+            if (l.owner == cur_inline_id && dev_streq(cur.src + cur.offs[l.token], cur.lens[l.token], cur.src + off, len))
+                return l.id;
+        }
+        return cur_inline_id;
+    }
+
     __device__ __noinline__ ExprVal gen_primary_stmt_expr(int depth) {
         cur.pos += 2;
         push_scope();
+        read_local_labels();
         bool saved_term = stmt_terminated;
         ExprVal last = {TID_VOID, false, 0, 0};
         while (cur.pos < cur.end && cur.kind() != TK_RBRACE && cur.kind() != TK_EOF) {
@@ -2894,15 +2938,16 @@ struct FuncCompilerT {
                 uint64_t lh = cur.tok_val();
                 uint32_t lo_raw = cur.tok_off(), ll = cur.tok_len();
                 uint32_t lo = tag_cur_off(lo_raw);
+                uint32_t scope = label_scope(lo_raw, ll);
                 bool dup_lbl = false;
                 for (uint32_t li = 0; li < num_labels; li++) {
-                    if (sc->labels[li].inline_id == cur_inline_id && sc->labels[li].hash == lh && sc->labels[li].len == ll &&
+                    if (sc->labels[li].inline_id == scope && sc->labels[li].hash == lh && sc->labels[li].len == ll &&
                         dev_streq(tu_str_ptr(*env, cur.src, sc->labels[li].off), sc->labels[li].len, cur.src + lo_raw, ll)) {
                         dup_lbl = true; break;
                     }
                 }
-                if (num_labels < FC_MAX_LABELS) sc->labels[num_labels++] = {lh, lo, ll, a.pos, cur_inline_id};
-                if (!dup_lbl) a.clabel(lo, ll, cur_inline_id);
+                if (num_labels < FC_MAX_LABELS) sc->labels[num_labels++] = {lh, lo, ll, a.pos, scope};
+                if (!dup_lbl) a.clabel(lo, ll, scope);
                 cur.pos += 2;
             }
             if (cur.kind() == TK_RBRACE || cur.kind() == TK_EOF) break;
@@ -6873,7 +6918,8 @@ struct FuncCompilerT {
             if (op.kind == 6 || mod == 'l') {
                 // C goto label: .Lclbl_<func_sym_id>[_i<inline_id>]_<name>
                 put_cstr(".Lclbl_"); put_i64((int64_t)func_sym_id);
-                if (cur_inline_id > 0) { put_cstr("_i"); put_i64((int64_t)cur_inline_id); }
+                uint32_t scope = label_scope(op.lbl_off, op.lbl_len);
+                if (scope > 0) { put_cstr("_i"); put_i64((int64_t)scope); }
                 putc_i('_');
                 puts_i(cur.src + op.lbl_off, op.lbl_len);
             } else if (op.kind == 0) {
@@ -7261,6 +7307,7 @@ struct FuncCompilerT {
         peel_outer_parens(cs, ce);
         uint32_t n = ce - cs;
         if (n == 0) return false;
+        if (n == 7 && cur.kinds[cs] == TK_BANG && cur.kinds[cs+3] == TK_STR) return true;
         if (n == 1) {
             uint8_t k0 = __ldg(cur.kinds + cs);
             if (k0 == TK_INT || k0 == TK_CHAR) return true;
@@ -7553,6 +7600,7 @@ struct FuncCompilerT {
 #endif
             cur.pos++;
             push_scope();
+            read_local_labels();
             bool block_dead = false;
             while (cur.pos < cur.end && cur.kind() != TK_RBRACE && cur.kind() != TK_EOF) {
 #ifdef GPUCC_ARCH_D_ONLY
@@ -7645,17 +7693,18 @@ struct FuncCompilerT {
                     uint64_t lh = cur.tok_val();
                     uint32_t lo_raw = cur.tok_off(), ll = cur.tok_len();
                     uint32_t lo = tag_cur_off(lo_raw);
+                    uint32_t scope = label_scope(lo_raw, ll);
                     bool dup_lbl = false;
                     for (uint32_t li = 0; li < num_labels; li++) {
-                        if (sc->labels[li].inline_id == cur_inline_id && sc->labels[li].hash == lh && sc->labels[li].len == ll &&
+                        if (sc->labels[li].inline_id == scope && sc->labels[li].hash == lh && sc->labels[li].len == ll &&
                             dev_streq(tu_str_ptr(*env, cur.src, sc->labels[li].off), sc->labels[li].len, cur.src + lo_raw, ll)) {
                             dup_lbl = true; break;
                         }
                     }
                     if (num_labels < FC_MAX_LABELS) {
-                        sc->labels[num_labels++] = {lh, lo, ll, a.pos, cur_inline_id};
+                        sc->labels[num_labels++] = {lh, lo, ll, a.pos, scope};
                     }
-                    if (!dup_lbl) a.clabel(lo, ll, cur_inline_id);
+                    if (!dup_lbl) a.clabel(lo, ll, scope);
                     // A label may be a backward goto target: invalidate ONLY locals mutated after this label!
                     invalidate_mutated_locals(cur.pos, cur.end);
                     cur.pos += 2;
@@ -8025,7 +8074,7 @@ struct FuncCompilerT {
             cur.pos++;
             if (cur.kind() == TK_IDENT) {
                 uint32_t jp = a.jmp_rel32();
-                if (num_gotos < FC_MAX_GOTOS) sc->gotos[num_gotos++] = {cur.tok_val(), tag_cur_off(cur.tok_off()), cur.tok_len(), jp, cur_inline_id};
+                if (num_gotos < FC_MAX_GOTOS) sc->gotos[num_gotos++] = {cur.tok_val(), tag_cur_off(cur.tok_off()), cur.tok_len(), jp, label_scope(cur.tok_off(), cur.tok_len())};
                 cur.pos++;
             }
             cur.match(TK_SEMI);
@@ -8145,6 +8194,7 @@ struct FuncCompilerT {
         static_seq = 0;
         asm_seq = 0;
         inline_depth = 0;
+        num_local_labels = 0;
         inline_seq = 0;
         cur_inline_id = 0;
         fn_local_base = 0;
@@ -8381,6 +8431,7 @@ struct FuncCompilerT {
         switch_depth = loop_depth = 0;
         static_seq            = (res.chunk_idx + 1u) * 10000u;
         asm_seq               = (res.chunk_idx + 1u) * 10000u;
+        num_local_labels = 0;
         inline_seq            = (res.chunk_idx + 1u) * 10000u;
         inline_depth          = 0;
         cur_inline_id         = 0;

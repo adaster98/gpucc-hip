@@ -156,7 +156,23 @@ done:
     return 0;
 }
 
+// Repeated macro expansions must jump to their own local label.
+#define LOCAL_STEP(n) do { \
+    __label__ done; \
+    asm goto ("jmp %l[done]" : : : : done); \
+    return 99; \
+    done: value += (n); \
+} while (0)
+
+static int test_local_labels(void) {
+    int value = 0;
+    LOCAL_STEP(1);
+    LOCAL_STEP(2);
+    return value != 3;
+}
+
 int main(void) {
+    if (test_local_labels()) { printf("FAIL local labels\n"); return 1; }
     int e;
     if ((e = (file_scope_add42(100) != 142))) { printf("FAIL file_scope: %d\n", e); return 1; }
     if ((e = test_basic_and_modifiers()))     { printf("FAIL basic: %d\n", e); return 1; }

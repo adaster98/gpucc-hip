@@ -6843,7 +6843,8 @@ static __device__ __noinline__ void run_deferred_global_init_warp(
                     uint32_t flb = cur.pos;
                     uint32_t frb = (cur.kind() == TK_LBRACE && ts.d_match && ts.d_match[flb] != UINT32_MAX && ts.d_match[flb] < ws.gs_end_rb)
                                    ? ts.d_match[flb] : UINT32_MAX;
-                    if (ft.kind == TY_ARRAY && frb != UINT32_MAX && frb > flb + 64u) {
+                    // Designated elements need the scalar initializer to honor their indexes.
+                    if (ft.kind == TY_ARRAY && frb != UINT32_MAX && frb > flb + 64u && ts.d_kind[flb + 1] != TK_LBRACK) {
                         const TypeRec& et = env.types[ft.base];
                         if ((ty_is_int(et) || ty_is_float(et)) &&
                             (et.size == 1 || et.size == 2 || et.size == 4 || et.size == 8 || et.size == 16)) {
@@ -10009,7 +10010,7 @@ __device__ inline void run_tu_decl_pass_dev_warp(
                     uint32_t flb = cur.pos;
                     uint32_t frb = (cur.kind() == TK_LBRACE && ts.d_match && ts.d_match[flb] != UINT32_MAX && ts.d_match[flb] < ws.gs_end_rb)
                                    ? ts.d_match[flb] : UINT32_MAX;
-                    if (ft.kind == TY_ARRAY && frb != UINT32_MAX && frb > flb + 64u) {
+                    if (ft.kind == TY_ARRAY && frb != UINT32_MAX && frb > flb + 64u && ts.d_kind[flb + 1] != TK_LBRACK) {
                         const TypeRec& et = env.types[ft.base];
                         if ((ty_is_int(et) || ty_is_float(et)) &&
                             (et.size == 1 || et.size == 2 || et.size == 4 || et.size == 8 || et.size == 16)) {
@@ -10584,7 +10585,7 @@ __device__ inline void run_tu_decl_pass_dev_warp(
                                             uint32_t flb = cur.pos;
                                             uint32_t frb = (cur.kind() == TK_LBRACE && ts.d_match && ts.d_match[flb] != UINT32_MAX && ts.d_match[flb] < ws.gs_end_rb)
                                                            ? ts.d_match[flb] : UINT32_MAX;
-                                            if (ft.kind == TY_ARRAY && frb != UINT32_MAX && frb > flb + 64u) {
+                                            if (ft.kind == TY_ARRAY && frb != UINT32_MAX && frb > flb + 64u && ts.d_kind[flb + 1] != TK_LBRACK) {
                                                 const TypeRec& et = env.types[ft.base];
                                                 if ((ty_is_int(et) || ty_is_float(et)) &&
                                                     (et.size == 1 || et.size == 2 || et.size == 4 || et.size == 8 || et.size == 16)) {

@@ -5802,7 +5802,12 @@ void gpu_run_backend_arch_d(
                          cudaFuncAttributePreferredSharedMemoryCarveout, parse_carveout);
     cudaFuncSetAttribute((const void*)k_arch_d_parse_to_ir<true, true>,
                          cudaFuncAttributePreferredSharedMemoryCarveout, parse_carveout);
+#ifdef __HIP__
+    // Fewer concurrent parser waves reduce scratch contention on gfx1201.
+    uint32_t parse_wps = 12u;
+#else
     uint32_t parse_wps = 20u;
+#endif
     if (const char* wps_env = getenv("GPUCC_PARSE_WPS")) {
         int v = atoi(wps_env);
         if (v >= 2 && v <= 24) parse_wps = (uint32_t)v;
@@ -5999,6 +6004,9 @@ void gpu_run_backend_arch_d(
             d_scratches = P.scratches.ensure<FuncScratch>(need_sc);
         }
         uint32_t max_solo_sms = (sm_cnt > 16u) ? 16u : (sm_cnt / 2u);
+#ifdef __HIP__
+        max_solo_sms = std::min(max_solo_sms, 8u);
+#endif
         if (const char* ss_env = getenv("GPUCC_SOLO_SMS")) {
             int v = atoi(ss_env);
             if (v >= 0 && v <= (int)sm_cnt) max_solo_sms = (uint32_t)v;

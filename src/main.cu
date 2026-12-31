@@ -402,6 +402,10 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
         if (n_in >= 400)      max_pchs = high_vram ? 20u : 12u;
         else if (n_in >= 128) max_pchs = 8u;
         else                  max_pchs = 4u;
+#ifdef __HIP__
+        // Multiple synthetic headers can disagree on kernel type layouts.
+        if (opt.compile_flags & CF_KERNEL_MODEL) max_pchs = 1;
+#endif
         if (const char* env_pchs = getenv("GPUCC_MAX_PCHS")) {
             int v = atoi(env_pchs);
             if (v >= 0 && v <= 32) max_pchs = (uint32_t)v;
@@ -655,7 +659,7 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
         launch_bg_pin();
         bg_reg_started = true;
         int n_slots = (num_waves > 1) ? 2 : 1;
-        bg_reg_thr = std::thread([&]() {
+        bg_reg_thr = std::thread([&, n_slots]() {
             if (bg_pin_thr.joinable()) bg_pin_thr.join();
             for (int s = 0; s < n_slots; s++) {
                 if (h_pinned[s]) {

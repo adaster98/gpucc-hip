@@ -99,8 +99,20 @@ int test_kernel_builtins(int runtime_x) {
     return fails;
 }
 
+// An array field above the parallel initializer threshold with sparse indexes.
+struct settings { int mode; unsigned char cc[20]; int speed; };
+static struct settings cfg = {
+    .mode = 5, .cc = {
+        [0]=3, [1]=4, [2]=5, [3]=6, [4]=7, [5]=8, [6]=9,
+        [7]=10, [8]=11, [9]=12, [10]=13, [11]=14, [17]=15
+    }, .speed = 38400
+};
+
 int main(void) {
     int fails = 0;
+    if (cfg.mode != 5 || cfg.cc[12] != 0 || cfg.cc[17] != 15 || cfg.speed != 38400) fails++;
+    if (!__builtin_strcmp("<=", "<")) __compiletime_assert_999();
+    if (!__builtin_strcmp(">", ">")) { } else __compiletime_assert_999();
     if (init_fn(10) != 31) fails++;
     if (init_var != 42) fails++;
     if (__used_initcall(7) != 22) fails++;
