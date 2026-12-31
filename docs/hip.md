@@ -1,6 +1,6 @@
 # Radeon RX 9070 XT measurements
 
-The original SQLite and mixed-kernel tests used [ea9243d](https://github.com/adaster98/gpucc-hip/commit/ea9243d) on Linux x86-64 with a Radeon RX 9070 XT (gfx1201, Wave32, 16 GB), Ryzen 7 7800X3D, HIP 7.16.0, Clang 23.1.8 and GCC 16.2.1. Build with `make -j4 hip` and run `make test-hip`. All three suites passed, including tests for repeated GNU local labels, sparse array initializers and literal string comparisons. CUDA was not tested on this machine.
+The original SQLite tests used [ea9243d](https://github.com/adaster98/gpucc-hip/commit/ea9243d) on Linux x86-64 with a Radeon RX 9070 XT (gfx1201, Wave32, 16 GB), Ryzen 7 7800X3D, HIP 7.16.0, Clang 23.1.8 and GCC 16.2.1. Build with `make -j4 hip` and run `make test-hip`. All three suites passed, including tests for repeated GNU local labels, sparse array initializers and literal string comparisons. CUDA was not tested on this machine.
 
 ## SQLite 3.47.2
 
@@ -37,73 +37,52 @@ SELECT t.id,sum(b.k) FROM t JOIN t b ON t.k=b.k WHERE t.id<100 GROUP BY t.id ORD
 PRAGMA integrity_check;
 ```
 
-## Linux 7.4 on the RX 9070 XT
+## Linux 6.12.6 on the RX 9070 XT
 
-The [single-CPU x86-64 configuration](linux-7.4-defconfig) booted with **zero GCC C objects in the vmlinux link**. The [build script](../scripts/linux_hip.py) uses three HIP invocations with Arch D, 48 files per batch, precompiled headers and identical code folding disabled. The all-files PCH build faulted during driver initialization.
+Both x86-64 configurations booted from the [unmodified kernel.org release](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.6.tar.xz). Neither vmlinux link used GCC C objects. The [previous Linux 7.4 experiment](https://github.com/adaster98/gpucc-hip/tree/e6cb871) required a source patch and remains available in Git history.
 
-| HIP inputs | Count |
-|---|---:|
-| Ordinary C members of vmlinux.a, lib/lib.a and arch/x86/lib/lib.a, deduplicated | 617 |
-| Position-independent startup objects, gdt_idt and map_kernel | 2 |
-| Final version timestamp and generated export metadata | 2 |
-| Additional C files compiled into the embedded vDSO | 3 |
+| Configuration | HIP C objects for vmlinux | Additional vDSO C inputs | HIP stage, seconds |
+|---|---:|---:|---:|
+| [SMP](linux-6.12.6-smp-defconfig), two CPUs in QEMU | 1,506 | 3 | 5.821, 6.436, 6.248 |
+| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 3 | 4.368 |
 
-Kbuild prepares a reference tree, including assembly, headers, linker scripts and generated metadata. The HIP link uses only assembly members from the original archives. The script checks for unexpected members, rejects absolute startup relocations, verifies the embedded vDSO bytes and compares the extracted bzImage payload with the stripped HIP-linked ELF. Host tools still assemble, link and package the kernel. The outer 16-bit setup and decompressor use Kbuild's toolchain.
+The [upstream demo](../demo/README.md) depends on a preconfigured tree and a file list outside the repository. These configurations reproduce the published boot checks. The source counts differ from upstream's 1,648 and 695, so the timings cannot be compared directly.
 
-The [configuration-specific patch](../scripts/linux-7.4-hip.patch) makes disabled paths and empty sysctl tables explicit, uses WARN_ON_ONCE for seqlock optimizer checks and supplies a freestanding vDSO copy routine. It also works around incorrect code generation for namespace initializers, the MSR_STAR union and file descriptor publication. GPUCC uses `-mdirect-extern-access` for RIP-relative external data in startup code and the vDSO. These results cover this patched configuration only. Use a VM for testing.
+The timer covers two fresh compiler processes, linking and embedding the vDSO, and checking its bytes. It excludes reference preparation, final kernel linking, packaging and VM tests. The script uses Arch D with 48 files per batch. It disables PCH reuse, identical code folding and parallel splitting within functions. Splitting could leave a reference to `convert_to_fxsr` in a configuration without IA32 emulation. Both configs use four-level paging. The five-level build faulted during early boot.
 
-### Timing and verification
+The [build script](../scripts/linux_hip.py) classifies each archive member by its C or assembly source and rejects unknown or ambiguous inputs. It adds the final timestamp object and rebuilds the embedded vDSO from three C files plus Kbuild assembly. Kbuild supplies generated inputs, host tools, standalone assembly, the 16-bit setup and the decompressor. GPUCC still uses its host assembler for complex inline assembly. The script extracts the kernel from bzImage and compares it byte for byte with the stripped HIP-linked ELF. Binaries can differ between builds.
 
-Three fresh output directories took **3.185, 4.947 and 3.123 seconds** (median **3.185 s**). The timer covers HIP compilation, vDSO linking and generation, and startup object processing. It excludes the initial Kbuild reference, final kernel link, packaging and VM tests. The linked images varied between runs. Each extracted payload matched its own HIP build.
+### Reproduce the kernel build
 
-Each image booted under QEMU 10.0.13 with TCG, `-cpu max` and 512 MiB RAM. A static PID 1 forked, opened the input, ran the HIP-built SQLite 3.47.2 shell on 10,000 rows and requested a reboot. The serial output matched the GCC reference kernel byte for byte. Both VMs used the same userspace. The test also passed with QEMU 10.2.3. These checks do not establish general kernel correctness.
-
-```text
-VM_KERNEL 7.4.0 x86_64
-7490|4681250|625.0
-999|10
-998|10
-997|10
-996|10
-995|10
-GPUCC_VM_BOOT_OK
-reboot: Restarting system
-```
-
-### Reproduce
-
-Start in the repository root with the HIP compiler built and an unpacked Linux 7.4 release. Use a disposable in-tree build. The commands patch sources and replace generated vDSO data, vmlinux and bzImage in that tree. Keep the output directory outside it.
+Use a fresh disposable source tree for each configuration. Run these commands from the fork root. The script writes generated files and build products in the tree. Save the GCC reference first. These small test configurations disable CPU mitigations and are intended for QEMU only.
 
 ```bash
-k=/path/to/linux-7.4
-cp docs/linux-7.4-defconfig "$k/.config"
+make -j4 hip
+make test-hip
+k=/path/to/linux-6.12.6
+mode=smp  # or up
+cp "docs/linux-6.12.6-$mode-defconfig" "$k/.config"
 make -C "$k" olddefconfig
-make -C "$k" -j14 bzImage
-cp "$k/arch/x86/boot/bzImage" build/gcc.bzImage
-patch -d "$k" -p1 < scripts/linux-7.4-hip.patch
-python3 scripts/linux_hip.py "$k" build/linux-hip-1
+make -C "$k" -j14 'CC=gcc -std=gnu11' bzImage
+cp "$k/arch/x86/boot/bzImage" "build/$mode-gcc.bzImage"
+python3 scripts/linux_hip.py "$k" "build/$mode-hip"
 ```
 
-For subsequent runs use a fresh output directory and skip the reference build and patch. The output includes source lists, thin archives, vmlinux.map, vmlinux.unstripped, vmlinux and bzImage. For a boot fault, resolve the serial RIP with `addr2line -fe build/linux-hip-1/vmlinux.unstripped ADDRESS`.
+GCC 16 needs the explicit C dialect for the decompressor. Subsequent HIP runs can reuse the prepared tree with a fresh output directory. Each output includes the source lists, link map, unstripped ELF, vmlinux and bzImage. Resolve guest faults with `addr2line -fe build/smp-hip/vmlinux.unstripped ADDRESS`.
 
-Use the SQLite objects from the earlier recipe. The VM requires static binaries and a libc and compiler runtime compatible with the emulated CPU. Testing used generic x86-64 Debian glibc 2.41 and libgcc 14 static libraries because the host runtime used AVX-512 instructions unavailable under TCG.
+### Compare with the GCC reference
+
+The [SMP test](../tests/linux_smp.sh) uses QEMU 10.2.3 with TCG, two vCPUs, 512 MiB and a static BusyBox (tested with Debian 1.37). It checks both CPUs are online, eight PCI devices, two VirtIO devices, two Ethernet interfaces, loopback ping, a tmpfs file checksum, filesystem availability, 40 crypto drivers, six cgroup controllers and reboot. It compares serial output against GCC.
+
+```bash
+bash tests/linux_smp.sh "$k" /path/to/static/busybox build/smp-gcc.bzImage build/smp-hip/bzImage
+```
+
+The [SQLite test](../tests/linux_hip.sh) works with either configuration. Use the HIP SQLite objects from the earlier recipe. Both guests run the same static userspace. The 10,000-row query returned `7490|4681250|625.0` followed by five grouped counts and the serial output matched GCC byte for byte. The test machine used generic x86-64 Debian glibc 2.41 and libgcc 14 static libraries because its native runtime used AVX-512 instructions unavailable under TCG.
 
 ```bash
 gcc -static -march=x86-64 tests/linux_init.c -o build/linux-init
 gcc -static sqlout/sqlite3.o sqlout/shell.o -lm -lpthread -ldl -o build/sqlite-static
 bash tests/linux_hip.sh "$k" build/linux-init build/sqlite-static \
-    build/gcc.bzImage build/linux-hip-1/bzImage
+    "build/$mode-gcc.bzImage" "build/$mode-hip/bzImage"
 ```
-
-### Earlier mixed build
-
-The original benchmark used [46 GCC objects](linux-7.4-gcc.txt) within the 617-file set. Nine objects had unresolved references and 37 were kept on GCC during boot debugging. This smaller workload has separate timings.
-
-| Compilation of the same 571 C files | Time |
-|---|---:|
-| GCC with Kbuild flags, -Os, 16 workers, one run | 14.95 s |
-| GPUCC cold compiler wall, one run | 2.05 s |
-| GPUCC warm client process, three runs | 2.42, 2.32, 1.87 s |
-| GPUCC warm GPU stages, three runs | 1.67, 1.68, 1.71 s |
-
-These times exclude the 46 GCC fallback objects, linking, objtool and packaging. The upstream Linux 6.12.6 benchmark uses a different kernel, configuration and file set.

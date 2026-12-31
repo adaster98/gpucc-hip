@@ -17,11 +17,11 @@ file /init $(realpath "$2") 755 0 0
 file /sqlite $(realpath "$3") 755 0 0
 file /input.sql $tmp/input.sql 644 0 0
 EOF
-"$1/scripts/gen_init_cpio" "$tmp/files" >"$tmp/init.cpio"
+"$1/usr/gen_init_cpio" "$tmp/files" >"$tmp/init.cpio"
 boot() {
     timeout 30 qemu-system-x86_64 -nodefaults -no-reboot -display none -serial stdio \
-        -accel tcg -cpu max -m 512 -kernel "$1" -initrd "$tmp/init.cpio" \
-        -append 'quiet console=ttyS0,115200 earlyprintk=serial rdinit=/init panic=1' | tee "$2"
+        -accel tcg -cpu max -smp 2 -m 512 -kernel "$1" -initrd "$tmp/init.cpio" \
+        -append 'quiet console=ttyS0,115200 rdinit=/init panic=1' | tee "$2"
     grep -q '^GPUCC_VM_BOOT_OK' "$2"
     grep -q '^7490|4681250|625.0' "$2"
     grep -q '^reboot: Restarting system' "$2"

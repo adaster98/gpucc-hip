@@ -108,8 +108,21 @@ static struct settings cfg = {
     }, .speed = 38400
 };
 
+// Argument expansion must allow the same object-like alias inside a nested call.
+#define ROUND_UP_ALIAS ROUND_UP_IMPL
+#define ROUND_UP_IMPL(n, d) (((n) + (d) - 1) / (d))
+#define COLS ROUND_UP_ALIAS(10, 2)
+static const struct entry { const char *name; int value; } empty_table[] = {};
+
+static int test_overlapping_store(void) {
+    struct { union { struct { unsigned low, high; }; unsigned long word; }; } v = { .high = 53 };
+    return v.word != (53UL << 32);
+}
+
 int main(void) {
     int fails = 0;
+    if (ROUND_UP_ALIAS(20, COLS) != 4 || sizeof(empty_table) != 0) fails++;
+    fails += test_overlapping_store();
     if (cfg.mode != 5 || cfg.cc[12] != 0 || cfg.cc[17] != 15 || cfg.speed != 38400) fails++;
     if (!__builtin_strcmp("<=", "<")) __compiletime_assert_999();
     if (!__builtin_strcmp(">", ">")) { } else __compiletime_assert_999();

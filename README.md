@@ -29,7 +29,7 @@ The host CPU does zero C parsing or codegen: it copies deduplicated source bytes
 
 This fork adds a HIP backend for Wave32. On the RX 9070 XT, SQLite 3.47.2 compiled in **88.89 ms** median with a warm daemon. All 14 builds matched GCC on a 10,107-line SQL output check.
 
-On a patched single-CPU Linux 7.4 configuration, GPUCC compiled **all 621 C objects for vmlinux** plus the three C inputs to its embedded vDSO. Three fresh builds booted in QEMU, ran SQLite and matched the GCC VM output byte for byte. Median time for the HIP build stage was **3.185 s**. Kbuild still supplies assembly, generated inputs and the outer boot wrapper.
+**Unmodified Linux 6.12.6 boots on both SMP and UP configurations.** The RX 9070 XT compiled all 1,506 C objects for the SMP kernel and all 1,093 for UP, plus three embedded vDSO inputs per build. The two-CPU QEMU guest matched the GCC reference on the [SMP and SQLite checks](docs/hip.md#linux-6126-on-the-rx-9070-xt).
 
 [Measurements, test conditions and limitations](docs/hip.md) | [HIP build instructions](#amd-radeon-rx-9070-xt)
 
@@ -113,7 +113,9 @@ For the full pipeline breakdown and the four explored GPU architectures (`--arch
 
 ## Booting Linux 6.12.6 in QEMU
 
-All **1,648 C files** of an expanded `x86_64` SMP Linux 6.12.6 kernel (SMP, PCI, ACPI, VirtIO, TCP/IP, ext4, overlayfs, cgroups, io_uring, 40 crypto drivers) compile on GPU and boot cleanly in QEMU (`-smp 2`):
+The [HIP build instructions](docs/hip.md#reproduce-the-kernel-build) use the configurations in this fork. The following upstream CUDA result uses a different configuration.
+
+Upstream reports that all **1,648 C files** of an expanded `x86_64` SMP Linux 6.12.6 kernel (SMP, PCI, ACPI, VirtIO, TCP/IP, ext4, overlayfs, cgroups, io_uring, 40 crypto drivers) compile on GPU and boot cleanly in QEMU (`-smp 2`):
 
 ```text
 Linux (none) 6.12.6 #2 SMP x86_64 GNU/Linux

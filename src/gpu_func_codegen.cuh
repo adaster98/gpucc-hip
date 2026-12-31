@@ -6140,8 +6140,8 @@ struct FuncCompilerT {
                     const TypeRec& vt = env->types[decl_tid];
                     uint32_t al = (dalign > vt.align) ? dalign : (vt.align ? vt.align : 8);
                     int32_t slot = alloc_stack(vt.size ? vt.size : 8, al);
-                    if (dflags & SF_VOLATILE) {
-                        // Mark volatile slot as address-taken so GPU RegAlloc NEVER promotes it!
+                    if ((dflags & SF_VOLATILE) || (ty_is_agg(vt) && vt.size <= 8)) {
+                        // A narrow member store can overlap a register-sized aggregate load.
                         a.lea(R11, RBP, slot, vt.size ? vt.size : 8);
                     }
                     uint8_t l_kk = 0;

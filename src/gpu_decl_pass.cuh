@@ -4494,7 +4494,7 @@ __device__ inline uint32_t count_init_array_len(TokCursor cur, TuEnv& env) {
         idx++;
         if (idx > max_idx) max_idx = idx;
     }
-    return max_idx ? max_idx : 1;
+    return max_idx;
 }
 
 // Compute extra trailing bytes needed for GNU C flexible array member initialization in a struct
@@ -5961,7 +5961,7 @@ static __device__ __noinline__ void warp_exec_count_flat_array(
     uint32_t rbrace = ws.p1;
     const uint8_t* kinds = ts.d_kind;
     if (rbrace <= lbrace + 1u) {
-        if (lane == 0) { ws.out_ok = 1u; ws.out_count = 1u; }
+        if (lane == 0) { ws.out_ok = 1u; ws.out_count = 0u; }
         return;
     }
     if (__ldg(kinds + lbrace + 1u) == TK_LBRACE && ts.d_depth) {
@@ -9931,7 +9931,7 @@ __device__ inline void run_tu_decl_pass_dev_warp(
             else if (ws.state == 5u) {
                 uint32_t cnt = 1u;
                 if (ws.out_ok != 0u) {
-                    cnt = ws.out_count ? ws.out_count : 1u;
+                    cnt = ws.out_count;
                 } else {
                     cur.pos = ws.st_lbrace;
                     cnt = count_init_array_len(cur, env);
@@ -10064,7 +10064,7 @@ __device__ inline void run_tu_decl_pass_dev_warp(
                 bool handled = false;
                 if (ws.out_ok != 0u) {
                     if (ws.st_is_incomp) {
-                        uint32_t cnt = ws.out_count ? ws.out_count : 1u;
+                        uint32_t cnt = ws.out_count;
                         uint32_t etid = env.types[ws.st_decl_tid].base;
                         ws.st_decl_tid = tu_make_array(env, etid, cnt, true);
                         env.syms[ws.st_sid].type_id = ws.st_decl_tid;
@@ -10512,7 +10512,7 @@ __device__ inline void run_tu_decl_pass_dev_warp(
                                                     if (cidx > max_i) max_i = cidx;
                                                     if (p < rb && __ldg(ts.d_kind + p) == TK_COMMA) p++;
                                                 }
-                                                cnt = fok ? (max_i ? max_i : 1u) : count_init_array_len(cur, env);
+                                                cnt = fok ? max_i : count_init_array_len(cur, env);
                                             }
                                             decl_tid = tu_make_array(env, vt.base, cnt, true);
                                             env.syms[sid].type_id = decl_tid;

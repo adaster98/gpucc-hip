@@ -1588,6 +1588,7 @@ __device__ __noinline__ void pp_follow_obj_alias(
     const uint32_t* gbloom = ctx.gbloom;
     const uint32_t* mut_bloom = ctx.mut_bloom;
     bool* hit_mut = ctx.hit_mut;
+    const int caller_hs_len = eff_hs_len;
     int hop = 0;
     while (hop < 8 && sh.defs[st.macros[mid].def_id].num_params < 0) {
         const VfsMacroDef& om = sh.defs[st.macros[mid].def_id];
@@ -1618,6 +1619,10 @@ __device__ __noinline__ void pp_follow_obj_alias(
                         uint32_t pk = j;
                         while (pk < in_len && is_space_ch((unsigned char)in[pk])) pk++;
                         if (pk >= in_len || in[pk] != '(') break;
+                        // The closing parenthesis belongs to the caller, outside the alias chain.
+                        eff_hs_len = caller_hs_len;
+                        mid = nmid;
+                        return;
                     }
                     if (eff_hs_len < PP_MAX_HIDESET) hop_hs[eff_hs_len++] = mid;
                     mid = nmid;
