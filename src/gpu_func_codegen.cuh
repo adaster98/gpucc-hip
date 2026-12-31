@@ -1863,15 +1863,15 @@ struct FuncCompilerT {
         return emit_branch_cond_slow(tid, jump_if_zero);
     }
 
-    // Emit symbol address into `dst_reg` (PIE-safe GOTPCREL for userspace, direct PC32 under -mcmodel=kernel/-fno-PIE!)
+    // Select the addressing mode for the current code model.
     __device__ __noinline__ void emit_sym_addr(uint8_t dst_reg, uint32_t sid) {
         const SymRec& s = env->syms[sid];
         if (is_kernel_model()) {
             // -mcmodel=kernel: sign-extended 32-bit absolute virtual address (`movq $sym, %dst`, R_X86_64_32S)!
             // Required by early boot (.head.text __startup_64) where RIP is physical while _text/_end are virtual!
             a.mov_sym_32s(dst_reg, sid);
-        } else if (s.linkage == LINK_STATIC || (s.is_defined && s.section != SEC_UNDEF)) {
-            // Local/defined symbol in this TU -> direct RIP-relative LEA (R_X86_64_PC32)!
+        } else if ((env->compile_flags & CF_DIRECT_EXTERN) || s.linkage == LINK_STATIC || (s.is_defined && s.section != SEC_UNDEF)) {
+            // Direct data references are relative to the next instruction.
             a.lea_rip_reloc(dst_reg, sid, 0, REL_SYM);
         } else {
             // External symbol (e.g., stdout, errno, malloc, external globals) -> PIE-safe GOT load!

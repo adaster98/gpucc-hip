@@ -247,6 +247,8 @@ static inline void emit_ir_func_body(
             case IR_MOV_RIP_GOT:
                 if (compile_flags & CF_KERNEL_MODEL) {
                     out.append("\tmovq $", 7); append_sym(out, o.imm); out.append(", ", 2); out.append(reg64(o.r1)); out.push_back('\n');
+                } else if (compile_flags & CF_DIRECT_EXTERN) {
+                    out += "\tleaq "; append_sym(out, o.imm); out += "(%rip), "; out += reg64(o.r1); out += "\n";
                 } else {
                     out.append("\tmovq ", 6); append_sym(out, o.imm); out.append("@GOTPCREL(%rip), ", 17); out.append(reg64(o.r1)); out.push_back('\n');
                 }
@@ -975,6 +977,7 @@ static inline bool assemble_mini_funcs_inproc(
                 case IR_MOV_RIP_GOT: {
                     int32_t sid = elf.intern_sym(sv_from_packed(o.imm));
                     if (sl.compile_flags & CF_KERNEL_MODEL) enc.mov_sym_32s(o.r1, sid);
+                    else if (sl.compile_flags & CF_DIRECT_EXTERN) enc.lea_rip_reloc(o.r1, sid, 0);
                     else enc.mov_rip_got(o.r1, sid);
                     break;
                 }

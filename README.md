@@ -29,7 +29,7 @@ The host CPU does zero C parsing or codegen: it copies deduplicated source bytes
 
 This fork adds a HIP backend for Wave32. On the RX 9070 XT, SQLite 3.47.2 compiled in **88.89 ms** median with a warm daemon. All 14 builds matched GCC on a 10,107-line SQL output check.
 
-For Linux 7.4, GPUCC compiled 571 of the 617 C files in the verified mixed build. GCC supplied the other 46. Three warm builds booted in QEMU and ran SQLite successfully. A GPUCC-only link still fails.
+On a patched single-CPU Linux 7.4 configuration, GPUCC compiled **all 621 C objects for vmlinux** plus the three C inputs to its embedded vDSO. Three fresh builds booted in QEMU, ran SQLite and matched the GCC VM output byte for byte. Median time for the HIP build stage was **3.185 s**. Kbuild still supplies assembly, generated inputs and the outer boot wrapper.
 
 [Measurements, test conditions and limitations](docs/hip.md) | [HIP build instructions](#amd-radeon-rx-9070-xt)
 

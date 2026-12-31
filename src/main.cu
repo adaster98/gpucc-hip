@@ -153,6 +153,7 @@ static bool parse_cli_opts(int argc, char** argv, CliOpts& opt) {
         else if (a.rfind("-D", 0) == 0) { opt.defines.push_back(a.substr(2)); }
         else if ((a == "-include" || a == "-imacros") && i + 1 < argc) { opt.force_includes.push_back(argv[++i]); }
         else if (a == "-mcmodel=kernel" || a == "-fno-PIE" || a == "-fno-pie") { opt.compile_flags |= CF_KERNEL_MODEL; }
+        else if (a == "-mdirect-extern-access") { opt.compile_flags |= CF_DIRECT_EXTERN; }
         else if (a == "-mno-sse" || a == "-mno-sse2") { opt.compile_flags |= CF_NO_SSE; }
         else if (a == "-funsigned-char") { opt.compile_flags |= CF_UNSIGNED_CHAR; }
         else if (a == "-fsigned-char") { opt.compile_flags &= ~CF_UNSIGNED_CHAR; }

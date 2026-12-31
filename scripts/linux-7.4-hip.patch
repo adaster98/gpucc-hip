@@ -1,0 +1,370 @@
+--- a/arch/x86/kernel/alternative.c
++++ b/arch/x86/kernel/alternative.c
+@@ -2279,15 +2279,19 @@
+ 	/* Keep CET-IBT disabled until caller/callee are patched */
+ 	ibt = ibt_save(/*disable*/ true);
+ 
++#if defined(CONFIG_FINEIBT)
+ 	__apply_fineibt(__retpoline_sites, __retpoline_sites_end,
+ 			__cfi_sites, __cfi_sites_end, true);
++#endif
+ 	cfi_debug = false;
+ 
+ 	/*
+ 	 * Rewrite the retpolines, must be done before alternatives since
+ 	 * those can rewrite the retpoline thunks.
+ 	 */
++#if defined(CONFIG_MITIGATION_RETPOLINE)
+ 	apply_retpolines(__retpoline_sites, __retpoline_sites_end);
++#endif
+ 	apply_returns(__return_sites, __return_sites_end);
+ 
+ 	its_fini_core();
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -162,7 +162,9 @@
+ 
+ static int __init sched_fair_sysctl_init(void)
+ {
++#if defined(CONFIG_CFS_BANDWIDTH) || defined(CONFIG_NUMA_BALANCING)
+ 	register_sysctl_init("kernel", sched_fair_sysctls);
++#endif
+ 	return 0;
+ }
+ late_initcall(sched_fair_sysctl_init);
+@@ -9548,6 +9550,7 @@
+  * @cpu_cap:        Maximum CPU capacity for the perf domain.
+  * @pd_cap:         Entire perf domain capacity. (pd->nr_cpus * cpu_cap).
+  */
++#if defined(CONFIG_ENERGY_MODEL)
+ struct energy_env {
+ 	unsigned long task_busy_time;
+ 	unsigned long pd_busy_time;
+@@ -9900,6 +9903,7 @@
+ 
+ 	return target;
+ }
++#endif
+ 
+ /*
+  * select_task_rq_fair: Select target runqueue for the waking task in domains
+@@ -9933,12 +9937,14 @@
+ 		    cpumask_test_cpu(cpu, p->cpus_ptr))
+ 			return cpu;
+ 
++#if defined(CONFIG_ENERGY_MODEL)
+ 		if (!is_rd_overutilized(this_rq()->rd)) {
+ 			new_cpu = find_energy_efficient_cpu(p, prev_cpu);
+ 			if (new_cpu >= 0)
+ 				return new_cpu;
+ 			new_cpu = prev_cpu;
+ 		}
++#endif
+ 
+ 		want_affine = !wake_wide(p) && cpumask_test_cpu(cpu, p->cpus_ptr);
+ 	}
+--- a/include/linux/seqlock.h
++++ b/include/linux/seqlock.h
+@@ -1284,7 +1284,11 @@
+ {
+ 	switch (sst->state) {
+ 	case ss_done:
++#if !defined(__GPUCC__)
+ 		__scoped_seqlock_bug();
++#else
++		WARN_ON_ONCE(1);
++#endif
+ 		return;
+ 
+ 	case ss_lock:
+@@ -1302,7 +1306,11 @@
+ 
+ 	switch (target) {
+ 	case ss_done:
++#if !defined(__GPUCC__)
+ 		__scoped_seqlock_invalid_target();
++#else
++		WARN_ON_ONCE(1);
++#endif
+ 		return;
+ 
+ 	case ss_lock:
+--- a/kernel/irq/irqdesc.c
++++ b/kernel/irq/irqdesc.c
+@@ -193,7 +193,9 @@
+ {
+ 	unsigned long index = offset;
+ 
++#if defined(CONFIG_PROVE_RCU)
+ 	lockdep_assert_in_rcu_read_lock();
++#endif
+ 	return mt_find(&sparse_irqs, &index, total_nr_irqs);
+ }
+ 
+--- a/kernel/dma/direct.c
++++ b/kernel/dma/direct.c
+@@ -165,12 +165,13 @@
+ 		dma_addr_t *dma_handle, void **cpu_addr, gfp_t gfp,
+ 		unsigned long attrs)
+ {
++#ifndef CONFIG_DMA_COHERENT_POOL
++	WARN_ON_ONCE(1);
++	return NULL;
++#else
+ 	struct page *page;
+ 	u64 phys_limit;
+ 
+-	if (WARN_ON_ONCE(!IS_ENABLED(CONFIG_DMA_COHERENT_POOL)))
+-		return NULL;
+-
+ 	gfp |= dma_direct_optimal_gfp_mask(dev, &phys_limit);
+ 	page = dma_alloc_from_pool(dev, size, cpu_addr, gfp, attrs,
+ 				   dma_coherent_ok);
+@@ -179,6 +180,7 @@
+ 	*dma_handle = phys_to_dma_direct(dev, page_to_phys(page),
+ 					 attrs & __DMA_ATTR_ALLOC_CC_SHARED);
+ 	return page;
++#endif
+ }
+ 
+ /*
+@@ -343,6 +345,7 @@
+ 
+ 	memset(cpu_addr, 0, size);
+ 
++#if defined(CONFIG_ARCH_HAS_DMA_SET_UNCACHED)
+ 	if (set_uncached) {
+ 		void *uncached_cpu_addr;
+ 
+@@ -352,6 +355,7 @@
+ 			goto out_free_remap_pages;
+ 		cpu_addr = uncached_cpu_addr;
+ 	}
++#endif
+ 
+ 	*dma_handle = phys_to_dma_direct(dev, page_to_phys(page),
+ 					 attrs & __DMA_ATTR_ALLOC_CC_SHARED);
+--- a/mm/rmap.c
++++ b/mm/rmap.c
+@@ -1990,6 +1990,7 @@
+ 				     FPB_RESPECT_WRITE | FPB_RESPECT_SOFT_DIRTY);
+ }
+ 
++#if defined(CONFIG_HUGETLB_PAGE)
+ static bool try_to_unmap_poisoned_hugetlb_one(struct folio *folio,
+ 		struct vm_area_struct *vma, unsigned long address, void *arg)
+ {
+@@ -2079,6 +2080,7 @@
+ 	mmu_notifier_invalidate_range_end(&range);
+ 	return ret;
+ }
++#endif
+ 
+ static bool ttu_anon_lazyfree_folio(struct vm_area_struct *vma,
+ 		struct folio *folio, unsigned long nr_pages)
+@@ -2440,8 +2442,12 @@
+ void try_to_unmap(struct folio *folio, enum ttu_flags flags)
+ {
+ 	struct rmap_walk_control rwc = {
++#if defined(CONFIG_HUGETLB_PAGE)
+ 		.rmap_one = folio_test_hugetlb(folio) ?
+ 				try_to_unmap_poisoned_hugetlb_one : try_to_unmap_one,
++#else
++		.rmap_one = try_to_unmap_one,
++#endif
+ 		.arg = (void *)flags,
+ 		.done = folio_not_mapped,
+ 		.anon_lock = folio_lock_anon_vma_read,
+--- a/mm/vmalloc.c
++++ b/mm/vmalloc.c
+@@ -261,6 +261,7 @@
+ 	return err;
+ }
+ 
++#if defined(arch_vmap_p4d_supported)
+ static int vmap_try_huge_p4d(p4d_t *p4d, unsigned long addr, unsigned long end,
+ 			phys_addr_t phys_addr, pgprot_t prot,
+ 			unsigned int max_page_shift)
+@@ -290,6 +291,7 @@
+ 		return p4d_set_huge(p4d, phys_addr, prot);
+ 	}
+ }
++#endif
+ 
+ static int vmap_p4d_range(pgd_t *pgd, unsigned long addr, unsigned long end,
+ 			phys_addr_t phys_addr, pgprot_t prot,
+@@ -305,11 +307,13 @@
+ 	do {
+ 		next = p4d_addr_end(addr, end);
+ 
++#if defined(arch_vmap_p4d_supported)
+ 		if (vmap_try_huge_p4d(p4d, addr, next, phys_addr, prot,
+ 					max_page_shift)) {
+ 			*mask |= PGTBL_P4D_MODIFIED;
+ 			continue;
+ 		}
++#endif
+ 
+ 		err = vmap_pud_range(p4d, addr, next, phys_addr, prot, max_page_shift, mask);
+ 		if (err)
+--- a/fs/proc/task_mmu.c
++++ b/fs/proc/task_mmu.c
+@@ -1664,6 +1664,7 @@
+ 	spinlock_t *ptl;
+ 	struct folio *folio;
+ 
++#if defined(CONFIG_TRANSPARENT_HUGEPAGE)
+ 	ptl = pmd_trans_huge_lock(pmd, vma);
+ 	if (ptl) {
+ 		if (cp->type == CLEAR_REFS_SOFT_DIRTY) {
+@@ -1686,6 +1687,7 @@
+ 		spin_unlock(ptl);
+ 		return 0;
+ 	}
++#endif
+ 
+ 	pte = pte_offset_map_lock(vma->vm_mm, pmd, addr, &ptl);
+ 	if (!pte) {
+--- a/mm/vmstat.c
++++ b/mm/vmstat.c
+@@ -2318,8 +2318,10 @@
+ 	proc_create_seq("pagetypeinfo", 0400, NULL, &pagetypeinfo_op);
+ 	proc_create_seq("vmstat", 0444, NULL, &vmstat_op);
+ 	proc_create_seq("zoneinfo", 0444, NULL, &zoneinfo_op);
++#if defined(CONFIG_SMP) || defined(CONFIG_NUMA)
+ 	register_sysctl_init("vm", vmstat_table);
+ #endif
++#endif
+ }
+ 
+ #if defined(CONFIG_DEBUG_FS) && defined(CONFIG_COMPACTION)
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -4889,7 +4889,9 @@
+ };
+ static int __init sched_core_sysctl_init(void)
+ {
++#if defined(CONFIG_SCHEDSTATS) || defined(CONFIG_UCLAMP_TASK) || defined(CONFIG_NUMA_BALANCING)
+ 	register_sysctl_init("kernel", sched_core_sysctls);
++#endif
+ 	return 0;
+ }
+ late_initcall(sched_core_sysctl_init);
+--- a/arch/x86/kernel/cpu/common.c
++++ b/arch/x86/kernel/cpu/common.c
+@@ -2305,10 +2305,8 @@
+ /* May not be marked __init: used by software suspend */
+ void syscall_init(void)
+ {
+-	struct msr val = { .h = (__USER32_CS << 16) | __KERNEL_CS };
+-
+ 	/* The default user and kernel segments */
+-	wrmsrq(MSR_STAR, val.q);
++	wrmsrq(MSR_STAR, (u64)((__USER32_CS << 16) | __KERNEL_CS) << 32);
+ 
+ 	/*
+ 	 * Except the IA32_STAR MSR, there is NO need to setup SYSCALL and
+--- a/include/linux/ns_common.h
++++ b/include/linux/ns_common.h
+@@ -32,12 +32,12 @@
+ 	return ns->ns_id <= NS_LAST_INIT_ID;
+ }
+ 
+-#define NS_COMMON_INIT(nsname)										\
+-{													\
+-	.ns_type			= ns_common_type(&nsname),					\
+-	.ns_id				= ns_init_id(&nsname),						\
+-	.inum				= ns_init_inum(&nsname),					\
+-	.ops				= to_ns_operations(&nsname),					\
++#define NS_COMMON_INIT(nsname, type, id, ino, operations) \
++{ \
++	.ns_type = type, \
++	.ns_id = id, \
++	.inum = ino, \
++	.ops = operations, \
+ 	.stashed			= NULL,								\
+ 	.__ns_ref			= REFCOUNT_INIT(1),						\
+ 	.__ns_ref_active		= ATOMIC_INIT(1),						\
+--- a/kernel/user.c
++++ b/kernel/user.c
+@@ -35,7 +35,8 @@
+  * and 1 for... ?
+  */
+ struct user_namespace init_user_ns = {
+-	.ns = NS_COMMON_INIT(init_user_ns),
++	.ns = NS_COMMON_INIT(init_user_ns, CLONE_NEWUSER,
++			     USER_NS_INIT_ID, USER_NS_INIT_INO, NULL),
+ 	.uid_map = {
+ 		{
+ 			.extent[0] = {
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -70,7 +70,8 @@
+  * the scheme scales to up to 4 million PIDs, runtime.
+  */
+ struct pid_namespace init_pid_ns = {
+-	.ns = NS_COMMON_INIT(init_pid_ns),
++	.ns = NS_COMMON_INIT(init_pid_ns, CLONE_NEWPID,
++			     PID_NS_INIT_ID, PID_NS_INIT_INO, NULL),
+ 	.idr = IDR_INIT(init_pid_ns.idr),
+ 	.pid_allocated = PIDNS_ADDING,
+ 	.level = 0,
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -6408,7 +6408,8 @@
+ }
+ 
+ struct mnt_namespace init_mnt_ns = {
+-	.ns		= NS_COMMON_INIT(init_mnt_ns),
++	.ns		= NS_COMMON_INIT(init_mnt_ns, CLONE_NEWNS,
++			     MNT_NS_INIT_ID, MNT_NS_INIT_INO, &mntns_operations),
+ 	.user_ns	= &init_user_ns,
+ 	.passive	= REFCOUNT_INIT(1),
+ 	.mounts		= RB_ROOT,
+--- a/init/version-timestamp.c
++++ b/init/version-timestamp.c
+@@ -8,7 +8,8 @@
+ #include <linux/utsname.h>
+ 
+ struct uts_namespace init_uts_ns = {
+-	.ns = NS_COMMON_INIT(init_uts_ns),
++	.ns = NS_COMMON_INIT(init_uts_ns, CLONE_NEWUTS,
++			     UTS_NS_INIT_ID, UTS_NS_INIT_INO, NULL),
+ 	.name = {
+ 		.sysname	= UTS_SYSNAME,
+ 		.nodename	= UTS_NODENAME,
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -1446,7 +1446,16 @@
+ 		return err;
+ 
+ 	CLASS(filename_flags, name)(filename, op.lookup_flags);
+-	return FD_ADD(how->flags, do_file_open(dfd, name, &op));
++	int fd = get_unused_fd_flags(how->flags);
++	if (fd < 0)
++		return fd;
++	struct file *file = do_file_open(dfd, name, &op);
++	if (IS_ERR_OR_NULL(file)) {
++		put_unused_fd(fd);
++		return file ? PTR_ERR(file) : -ENOMEM;
++	}
++	fd_install(fd, file);
++	return fd;
+ }
+ 
+ int do_sys_open(int dfd, const char __user *filename, int flags, umode_t mode)
+--- a/arch/x86/entry/vdso/vdso64/vgetrandom.c
++++ b/arch/x86/entry/vdso/vdso64/vgetrandom.c
+@@ -13,3 +13,12 @@
+ 
+ ssize_t getrandom(void *, size_t, unsigned int, void *, size_t)
+ 	__attribute__((weak, alias("__vdso_getrandom")));
++
++/* GPUCC lowers small copies to an out-of-line call in the freestanding vDSO. */
++void *memcpy(void *dst, const void *src, size_t count)
++{
++	void *result = dst;
++
++	asm volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(count) : : "memory");
++	return result;
++}
