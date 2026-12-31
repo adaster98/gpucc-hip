@@ -9,7 +9,10 @@
 #include "gpu_elf.cuh"
 #include "host_asm_emit.hpp"
 #include "host_elf_merge.hpp"
-#include <cub/cub.cuh>
+#ifdef __HIP__
+#define __nanosleep(ns) __builtin_amdgcn_s_sleep(1)
+#endif
+#include "gpu_cub.cuh"
 #include <chrono>
 #include <memory>
 #include <unordered_set>
@@ -263,7 +266,7 @@ __global__ void k_clone_pch_envs(
 }
 
 // Multi-Warp Giant-TU Phase 3A Parallel Read-Only Pre-Scanner (GIANT_W=8 warps per giant TU across all 82 SMs!)
-__global__ __launch_bounds__(32, 10) void k_arch_d_decl_prescan_giant(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 10) void k_arch_d_decl_prescan_giant(
     TokenStreamSoA ts,
     const TuDesc* __restrict__ d_tus,
     const uint32_t* __restrict__ d_giant_tus,
@@ -292,7 +295,7 @@ __global__ __launch_bounds__(32, 10) void k_arch_d_decl_prescan_giant(
 
 // Persistent LPT work-stealing 32-Thread Warp-Cooperative Phase 3A Decl Pass!
 // Uses ~9 KB SMEM (256 sym + 128 tag + ConstEval stacks + 32-func batch) -> 7 blocks/SM at 50% carveout (64KB SMEM + 64KB L1D)!
-__global__ __launch_bounds__(32, 7) void k_arch_d_decl_pass(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 7) void k_arch_d_decl_pass(
     TokenStreamSoA ts,
     TuDesc* __restrict__ d_tus,
     const uint32_t* __restrict__ d_tu_order,
@@ -373,7 +376,7 @@ __global__ __launch_bounds__(32, 7) void k_arch_d_decl_pass(
 
 // Phase 3B-Struct Part 1A (TIER-1 FAST PATH): Ultra-Lean 32-Thread SMEM Parser (REG<=51, STACK=0, 8 blocks/SM = 256 thr/SM!)
 // Captures ~78% of all structs (<=12 simple fields) in ~1.3ms/wave with ZERO warp divergence!
-__global__ __launch_bounds__(32, 8) void k_arch_d_decl_deferred_structs_fast(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 8) void k_arch_d_decl_deferred_structs_fast(
     TokenStreamSoA ts,
     DeferredStructDef* __restrict__ d_def_structs,
     const uint32_t* __restrict__ d_def_struct_cnt,
@@ -550,7 +553,7 @@ __global__ void k_arch_d_layout_deferred_structs_list(
 }
 
 // Phase 3B (PCH eager): Massively parallel high-occupancy TU-chunked deferred function signature parser across ALL 82 SMs!
-__global__ __launch_bounds__(32, 10) void k_arch_d_decl_deferred_funcs(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 10) void k_arch_d_decl_deferred_funcs(
     TokenStreamSoA ts,
     DeferredFuncDecl* __restrict__ d_deferred,
     const uint32_t* __restrict__ d_deferred_cnt,
@@ -576,7 +579,7 @@ __global__ __launch_bounds__(32, 10) void k_arch_d_decl_deferred_funcs(
 
 // Phase 3B-Func LAZY (Post-BFS!): Parses signatures ONLY for BFS-alive functions & prototypes actually referenced by live code!
 // Cuts 4.87M raw deferred funcs down to ~200K (~20x fewer signatures parsed & TypeRec/ParamRec writes!)
-__global__ __launch_bounds__(32, 10) void k_arch_d_decl_deferred_funcs_lazy(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 10) void k_arch_d_decl_deferred_funcs_lazy(
     TokenStreamSoA ts,
     DeferredFuncDecl* __restrict__ d_deferred,
     const uint32_t* __restrict__ d_live_def_idx,
@@ -849,7 +852,7 @@ __global__ void k_extract_init_lens(
 
 // Phase 3B-Init: Massively parallel 32-lane warp-cooperative global initializer pass across ALL 82 SMs!
 // Runs AFTER Phase 3B-Struct so all struct layouts are complete and sym_hash is RO!
-__global__ __launch_bounds__(32, 7) void k_arch_d_decl_deferred_inits(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 7) void k_arch_d_decl_deferred_inits(
     TokenStreamSoA ts,
     const DeferredGlobalInit* __restrict__ d_def_inits,
     const uint32_t* __restrict__ d_init_order,
@@ -4065,7 +4068,7 @@ __global__ void k_par_local_static_init(
 }
 
 template <bool ENABLE_ASM, bool KERNEL_MODEL>
-__global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
+__global__ GPUCC_LAUNCH_BOUNDS(64, 10) void k_arch_d_parse_to_ir(
     TokenStreamSoA ts,
     TokenStreamSoA pch_ts,
     TuEnv* __restrict__ d_envs,
@@ -4283,9 +4286,14 @@ __global__ __launch_bounds__(64, 10) void k_arch_d_parse_to_ir(
 
     // Phase 1: FUSED Skeletons + Solo-SM Heavy Funcs + Dynamic Chunks + Bulk across ALL 82 SMs AT t=0!
     // Eliminates the entire serial `skel` barrier (~7-10ms/wave)!
+#ifdef __HIP__
+    // Assign logical worker groups without relying on physical SM IDs.
+    uint32_t smid = blockIdx.x % sm_cnt;
+#else
     uint32_t smid = 0u;
     asm("mov.u32 %0, %%smid;" : "=r"(smid));
     smid &= 127u;
+#endif
 
     uint32_t* d_sm_owner = d_sm_heavy ? (d_sm_heavy + 132) : nullptr;
     bool is_sm_primary = (!d_sm_owner) ? true : (atomicCAS(&d_sm_owner[smid], 0u, 1u) == 0u);
@@ -6227,6 +6235,7 @@ void gpu_run_backend_arch_d(
 
     CUDA_CHECK(cudaEventRecord(P.ev0));
     if (total_funcs > 0) {
+        if (tr) fprintf(stderr, "[TRACE] Lowering %u functions, %u IR ops, %u blocks\n", total_funcs, ir_used, warp_blocks);
         k_arch_d_lower_x86<<<warp_blocks, 128>>>(
             d_jobs, d_vals_out, total_funcs, d_bumps + 5, d_ir_arena, d_meta, d_ir_to_byte,
             d_code_arena, d_bumps + 2, CODE_ARENA_CAP,

@@ -1215,11 +1215,17 @@ __global__ void k_arch_d_lower_x86(
     uint32_t reloc_arena_cap)
 {
     uint32_t lane = threadIdx.x & 31u;
+#ifdef __HIP__
+    // Keep each wave on one job through the divergent instruction encoder.
+    uint32_t first = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    for (uint32_t slot = first; slot < num_jobs; slot += gridDim.x * blockDim.x / 32) {
+#else
     while (true) {
         uint32_t slot = 0u;
         if (lane == 0u) slot = atomicAdd(d_next_job, 1u);
         slot = __shfl_sync(0xFFFFFFFFu, slot, 0);
         if (slot >= num_jobs) break;
+#endif
         uint32_t jid = d_sorted_job_idx ? d_sorted_job_idx[slot] : slot;
         lower_x86_warp(jid, lane, d_jobs, d_ir_arena, d_meta, d_ir_to_byte,
                        d_code_arena, d_code_bump, code_arena_cap,

@@ -1,5 +1,11 @@
 #pragma once
+#ifdef __HIP__
+#include "hip_compat.cuh"
+#define GPUCC_LAUNCH_BOUNDS(threads, blocks) __launch_bounds__(threads)
+#else
 #include <cuda_runtime.h>
+#define GPUCC_LAUNCH_BOUNDS __launch_bounds__
+#endif
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -27,6 +33,12 @@ inline const GpuDevInfo& gpu_dev_info() {
         cudaGetDevice(&dev);
         cudaDeviceProp p{};
         cudaGetDeviceProperties(&p, dev);
+#ifdef __HIP__
+        if (p.warpSize != 32) {
+            fprintf(stderr, "GPUCC requires Wave32\n");
+            exit(1);
+        }
+#endif
         return GpuDevInfo{
             p.multiProcessorCount > 0 ? p.multiProcessorCount : 40,
             p.major,

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>An experimental C99 / GNU-C compiler that runs its entire pipeline on an NVIDIA GPU.</strong>
+  <strong>An experimental C99 / GNU-C compiler that runs its entire pipeline on a GPU with CUDA or HIP.</strong>
 </p>
 
 <p align="center">
@@ -42,6 +42,23 @@ Also verified bit-identical against `gcc -O2` on **zlib**, **Lua 5.4**, **zstd**
 ---
 
 ## Quickstart
+
+### AMD Radeon RX 9070 XT
+
+The experimental HIP build targets Wave32 on `gfx1201`. It requires Linux x86-64, an AVX2 host, ROCm with `hipcc`, hipCUB, rocPRIM and a host C compiler for linking. The benchmark numbers above are for CUDA.
+
+```bash
+# Only if hipCUB and rocPRIM headers are missing (requires Git with clone --revision)
+bash scripts/hip_headers.sh
+
+make -j4 hip
+make test-hip
+./build/gpucc-hip hello.c -o hello && ./hello
+```
+
+On systems with several GPUs, set `HIP_VISIBLE_DEVICES` to the Radeon device index. Set `GPUCC_TRACE=1` for per-stage diagnostics. The HIP scheduler groups work by block index. The frontend and Arch D use `-O1` to work around LLVM 23 code generation issues. Use the default Arch D for the regression suites. Arch C currently fails the kernel features and inline assembly tests.
+
+### NVIDIA CUDA
 
 **Requirements**: Linux (`x86_64`), NVIDIA GPU, CUDA Toolkit (`nvcc`), and a host C compiler (`cc`/`gcc`) for linking.
 

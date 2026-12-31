@@ -1,6 +1,6 @@
 #pragma once
 #include "common.cuh"
-#include <cub/cub.cuh>
+#include "gpu_cub.cuh"
 #include <vector>
 #include <algorithm>
 
@@ -276,13 +276,21 @@ struct PpDepLog {
 };
 
 __device__ __forceinline__ uint32_t ld_acquire_u32(const uint32_t* p) {
+#ifdef __HIP__
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+#else
     uint32_t v;
     asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p));
     return v;
+#endif
 }
 
 __device__ __forceinline__ void st_release_u32(uint32_t* p, uint32_t v) {
+#ifdef __HIP__
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+#else
     asm volatile("st.release.gpu.global.u32 [%0], %1;" :: "l"(p), "r"(v));
+#endif
 }
 
 struct PpTuState {
@@ -7870,7 +7878,7 @@ __global__ void k_vfs_fold_tmpl_ifdefs(
 }
 
 // Pass 0.5c: Zero-divergence work-stealing evaluator folding template-pure #if/#elif (e.g. IS_ENABLED(CONFIG_*))!
-__global__ __launch_bounds__(1, 16) void k_vfs_fold_tmpl_ifs(
+__global__ GPUCC_LAUNCH_BOUNDS(1, 16) void k_vfs_fold_tmpl_ifs(
     GpuVfs vfs, PpVfsShared sh,
     const PpTuState* __restrict__ d_tmpl_state,
     VfsDirEntry* __restrict__ d_dirs,
@@ -8733,7 +8741,7 @@ __device__ __noinline__ void pp_commit_p1hdr_ni(
 // 32-lane Warp-Parallel p1hdr DEF+CHUNK Batch Replay + Dep-Verified IfFbCache!)
 // Any TU hitting computed #include MACRO or uncached #if fallback cleanly aborts to k_pp_skeleton!
 // ============================================================
-__global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 2) void k_pp_skeleton_fast(
     GpuVfs vfs, PpVfsShared sh,
     const TuDesc* __restrict__ d_tus,
     uint32_t num_tus,
@@ -9651,7 +9659,7 @@ __global__ __launch_bounds__(32, 2) void k_pp_skeleton_fast(
 
 // Persistent work-stealing Pass 1 kernel (full fallback with computed #include & arbitrary #if expansion)
 // 1 warp (32 lanes) per block: all 32 lanes coalesced-uint4 load/flush SMEM in ~0.001ms; lane 0 runs at 20-cycle SMEM latency!
-__global__ __launch_bounds__(32, 2) void k_pp_skeleton(
+__global__ GPUCC_LAUNCH_BOUNDS(32, 2) void k_pp_skeleton(
     GpuVfs vfs, PpVfsShared sh,
     const TuDesc* __restrict__ d_tus,
     uint32_t num_tus,
@@ -11067,7 +11075,7 @@ __global__ void k_pp_fast_resolve(
 // Phase 2b: Zero-divergence 1-thread-per-warp TU-Sorted L2-Friendly Macro Expander (<<<min(misses, 984), 1>>>)!
 // Zero __syncthreads() barrier stalls (100% worker utilization!), 64KB L1/SM, 100% pure LDS/STS SMEM s_stk,
 // and TU-grouped d_sorted_cids keeps only ~10 TUs active at once -> bloom + hash_head + macros fit 100% in 6MB L2!
-__global__ __launch_bounds__(1, 16) void k_pp_expand_misses(
+__global__ GPUCC_LAUNCH_BOUNDS(1, 16) void k_pp_expand_misses(
     GpuVfs vfs, PpVfsShared sh, PpHdrCacheDev hc,
     const PpTuState* __restrict__ d_states,
     const PpChunk* __restrict__ d_chunks,

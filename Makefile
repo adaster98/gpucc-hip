@@ -28,16 +28,40 @@ build/main.o: src/main.cu src/common.cuh src/compiler_api.hpp src/host_vfs.hpp |
 build/gpucc: $(OBJS)
 	$(NVCC) $(NVCC_FLAGS) $(OBJS) -o $@
 
+HIPCC ?= hipcc
+HIP_ARCH ?= gfx1201
+HIP_OBJS := $(OBJS:build/%.o=build/hip-%.o)
+HIP_OPT := 2
+HIP_FLAGS = --offload-arch=$(HIP_ARCH) -O$(HIP_OPT) -std=c++17 -mavx2
+ifneq ($(wildcard build/libs/projects/hipcub),)
+HIP_FLAGS += -Ibuild/libs/projects/hipcub/hipcub/include -Ibuild/libs/projects/rocprim/rocprim/include
+endif
+
+hip: build/gpucc-hip build/gpucc-client
+
+# LLVM 23 crashes in k_pp_expand_misses at -O2. Keep Arch D at the tested level too.
+build/hip-frontend.o build/hip-arch_d.o: HIP_OPT := 1
+
+build/hip-%.o: src/%.cu $(wildcard src/*.cuh src/*.hpp) | build
+	$(HIPCC) $(HIP_FLAGS) -x hip -c $< -o $@
+
+build/gpucc-hip: $(HIP_OBJS)
+	$(HIPCC) --offload-arch=$(HIP_ARCH) $^ -o $@
+
 test: all
+test-hip: hip
+test-hip: GPUCC := ./build/gpucc-hip
+GPUCC ?= ./build/gpucc
+test test-hip:
 	@echo "==> Running C99 torture suite (Arch D)..."
-	./build/gpucc tests/c99_torture.c -lm -o build/test_c99_torture && ./build/test_c99_torture
+	$(GPUCC) tests/c99_torture.c -lm -o build/test_c99_torture && ./build/test_c99_torture
 	@echo "==> Running kernel features test suite..."
-	./build/gpucc -D__GNUC__=13 -funsigned-char tests/kernel_features_test.c -o build/test_kernel_features && ./build/test_kernel_features
+	$(GPUCC) -D__GNUC__=13 -funsigned-char tests/kernel_features_test.c -o build/test_kernel_features && ./build/test_kernel_features
 	@echo "==> Running inline asm torture suite..."
-	./build/gpucc tests/asm_torture.c -o build/test_asm_torture && ./build/test_asm_torture
+	$(GPUCC) tests/asm_torture.c -o build/test_asm_torture && ./build/test_asm_torture
 	@echo "==> All test suites passed!"
 
 clean:
-	rm -f build/*.o build/gpucc build/gpucc-client build/test_*
+	rm -f build/*.o build/gpucc build/gpucc-hip build/gpucc-client build/test_*
 
-.PHONY: all test clean
+.PHONY: all test clean hip test-hip
