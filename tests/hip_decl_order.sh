@@ -10,7 +10,13 @@ trap '"$root/build/gpucc-client" --daemon-stop --daemon-sock "$sock"; rm -rf "$t
 mkdir src
 for i in {0..5}; do
     mkdir src/$i
-    printf '#include "value.h"\nint f%s(void) { return VALUE + %s; }\n' "$i" "$i" >src/$i/foo.c
+    # Different section alignments expose incorrect ELF offsets in optimized HIP builds.
+    cat >"src/$i/foo.c" <<EOF
+#include "value.h"
+static int value __attribute__((section(".values"))) = $i;
+static int *ptr __attribute__((aligned(64), section(".refs"))) = &value;
+int f$i(void) { return VALUE + *ptr; }
+EOF
     echo "int f$i(void);" >>main.c
 done
 echo 'int main(void) { return f0()+f1()+f2()+f3()+f4()+f5() != 6*VALUE+15; }' >>main.c

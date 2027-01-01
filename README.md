@@ -42,6 +42,8 @@ This fork adds a HIP backend for Wave32. On the RX 9070 XT, SQLite 3.47.2 compil
 | Linux 6.12.6 UP | 1,093 / 695 | 1.257 | **0.755** | 0.544 | 0.246 | 11.55 |
 | Linux 6.12.6 SMP | 1,506 / 1,648 | 1.457 | **0.867** | 1.100 | 0.567 | 27.60 |
 
+With [all HIP units at `-O2`](docs/hip.md#building-the-hip-compiler), warm medians were 0.089 s for SQLite, 0.704 s for UP and 1.012 s for SMP. The table uses the default build.
+
 The Radeon FFmpeg benchmark has not been run. Cold runs start a fresh compiler. Warm runs time a client request to a running daemon, including object writes. Linux times cover the main C compilation only. The kernel configurations, file counts and hosts differ, so the rows cannot establish a GPU speed ratio.
 
 The [Radeon measurements](docs/hip.md) are medians on a Ryzen 7 7800X3D host. [Upstream](docs/benchmarks.md) measured CUDA and GCC on an EPYC 7H12, using GCC `-O0` for SQLite and FFmpeg and `-O2` for Linux.
@@ -68,7 +70,7 @@ make test-hip
 ./build/gpucc-hip hello.c -o hello && ./hello
 ```
 
-On systems with several GPUs, set `HIP_VISIBLE_DEVICES` to the Radeon device index. Set `GPUCC_TRACE=1` for per-stage diagnostics. The HIP scheduler groups work by block index. The frontend and Arch D use `-O1` to work around LLVM 23 code generation issues. Arch C currently fails the kernel features and inline assembly tests.
+On systems with several GPUs, set `HIP_VISIBLE_DEVICES` to the Radeon device index. Set `GPUCC_TRACE=1` for per-stage diagnostics. The HIP scheduler groups work by block index. The frontend and Arch D default to `-O1`. The [verified `-O2` build](docs/hip.md#building-the-hip-compiler) was 1.6% slower in warm SMP GPU time. Arch C currently fails the kernel features and inline assembly tests.
 
 ### NVIDIA CUDA
 

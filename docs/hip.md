@@ -2,6 +2,21 @@
 
 The original SQLite tests used [ea9243d](https://github.com/adaster98/gpucc-hip/commit/ea9243d) on Linux x86-64 with a Radeon RX 9070 XT (gfx1201, Wave32, 16 GB), Ryzen 7 7800X3D, HIP 7.16.0, Clang 23.1.8 and GCC 16.2.1. Build with `make -j4 hip` and run `make test-hip`. All three suites passed, including tests for repeated GNU local labels, sparse array initializers and literal string comparisons. CUDA was not tested on this machine.
 
+## Building the HIP compiler
+
+The frontend and Arch D default to `-O1`. Main and Arch ABC use `-O2`. To build and test all four at `-O2`, run `make -B -j4 HIP_OPT=2 test-hip`. Restore the default with `make -B -j4 test-hip`. Use `-B` when switching because Make does not track flag changes. These flags optimize GPUCC itself and leave its x86 optimization settings unchanged.
+
+On gfx1201 with LLVM 23.1.8, the Makefile disables two AMDGPU passes selectively. Disabling the load/store vectorizer avoids a compiler crash in `k_pp_expand_misses` and incorrect relocations in Arch D. Arch D also disables scalarization of global loads because the ELF emitter otherwise placed custom sections at offsets inconsistent with the allocated object size. The [HIP regression test](../tests/hip_decl_order.sh) exercises pointers across sections with different alignments.
+
+With the same 1,506 SMP files and RAM-backed object output, the following medians cover 18 warm requests per build across four daemons each. Each daemon ran one untimed warmup. GPU time increased 1.6% with all units at `-O2`. Parsing and IR accounted for the largest slowdown.
+
+| HIP build | Preprocessing | Declarations + sorting | Parsing + IR | GPU total |
+|---|---:|---:|---:|---:|
+| Default | 187.3 ms | 236.8 ms | 208.8 ms | 714.0 ms |
+| All units at `-O2` | 186.2 ms | 238.6 ms | 223.7 ms | 725.4 ms |
+
+In separate end-to-end tests at `-O2`, the median warm client took [89.15 ms for SQLite](hip-sqlite-o2.csv) and [0.704 s for UP and 1.012 s for SMP](hip-linux-o2.csv). SMP object writes varied from 86 to 267 ms. All 14 SQLite executables and all 14 kernel images matched the GCC checks described below, including the two-CPU checks on all seven SMP images. The following sections report the default build.
+
 ## SQLite 3.47.2
 
 | Compile time | Radeon best | Radeon median | [Upstream RTX 3090](https://github.com/kklemon/gpucc/blob/15c7fcf/docs/benchmarks.md) |

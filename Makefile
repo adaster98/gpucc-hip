@@ -31,7 +31,9 @@ build/gpucc: $(OBJS)
 HIPCC ?= hipcc
 HIP_ARCH ?= gfx1201
 HIP_OBJS := $(OBJS:build/%.o=build/hip-%.o)
-HIP_OPT := 2
+# Frontend and Arch D run faster at -O1 on gfx1201.
+HIP_OPT ?= 1
+build/hip-main.o build/hip-arch_abc.o: HIP_OPT := 2
 HIP_FLAGS = --offload-arch=$(HIP_ARCH) -O$(HIP_OPT) -std=c++17 -mavx2
 ifneq ($(wildcard build/libs/projects/hipcub),)
 HIP_FLAGS += -Ibuild/libs/projects/hipcub/hipcub/include -Ibuild/libs/projects/rocprim/rocprim/include
@@ -39,10 +41,14 @@ endif
 
 hip: build/gpucc-hip build/gpucc-client
 
-# LLVM 23 crashes in k_pp_expand_misses at -O2. Keep Arch D at the tested level too.
-build/hip-frontend.o build/hip-arch_d.o: HIP_OPT := 1
+ifeq ($(HIP_OPT),2)
+# LLVM 23 on gfx1201 crashes in macro expansion or miscompiles relocations.
+build/hip-frontend.o build/hip-arch_d.o: HIP_FLAGS += -mllvm -amdgpu-load-store-vectorizer=false
+# Scalarized loads give the wrong offsets for custom ELF sections.
+build/hip-arch_d.o: HIP_FLAGS += -mllvm -amdgpu-scalarize-global-loads=false
+endif
 
-build/hip-%.o: src/%.cu $(wildcard src/*.cuh src/*.hpp) | build
+build/hip-%.o: src/%.cu $(wildcard src/*.cuh src/*.hpp) Makefile | build
 	$(HIPCC) $(HIP_FLAGS) -x hip -c $< -o $@
 
 build/gpucc-hip: $(HIP_OBJS)
