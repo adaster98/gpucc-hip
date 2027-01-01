@@ -43,20 +43,21 @@ Both x86-64 configurations booted from the [unmodified kernel.org release](https
 
 | Configuration | Main C files | Cold process | Warm client | Cold HIP stage | Warm HIP stage |
 |---|---:|---:|---:|---:|---:|
-| [SMP](linux-6.12.6-smp-defconfig), two CPUs | 1,506 | 2.087 s | 1.117 s | 2.311 s | 1.351 s |
-| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 1.385 s | 0.967 s | 1.612 s | 1.199 s |
+| [SMP](linux-6.12.6-smp-defconfig), two CPUs | 1,506 | 1.425 s | 0.961 s | 1.660 s | 1.286 s |
+| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 1.192 s | 0.756 s | 1.439 s | 0.968 s |
 
 Each value is the median of three runs with fresh output directories. The [raw timings](hip-linux.csv) include the separate daemon warmup. Process time covers compiling the main C list and writing objects, including client startup and IPC for warm runs. The HIP stage also compiles three vDSO sources in a fresh process, links and embeds the vDSO and checks its bytes. Both timers exclude reference preparation, the final kernel link, packaging and VM tests.
 
-The previous **6.248 s** SMP median measured the cold HIP stage (5.821, 6.436 and 6.248 s). With those settings even a warm client took about 5 s. The build now caches up to 20 precompiled headers, reducing SMP token processing from 695.5 million to 103.2 million. Batches of 256 files fit the 16 GiB card and reduce the batch count from 32 to six. Identical code folding and parallel function splitting are enabled. The compiler clears temporary struct layout indices before reusing a header in another batch.
+The previous **6.248 s** SMP median measured the cold HIP stage (5.821, 6.436 and 6.248 s). With those settings even a warm client took about 5 s. The build now caches up to 20 precompiled headers, reducing SMP token processing from 695.5 million to 103.2 million. Increasing the batch size from 256 to 312 files reduced SMP from six batches to five and UP from five to four. This cuts the number of times the declaration pass waits for the slowest file in a batch. On the RX 9070 XT, large kernel batches now use up to 768 macro expansion workers instead of 256. Identical code folding and parallel function splitting are enabled. The compiler clears temporary struct layout indices before reusing a header in another batch.
 
-[Upstream's 0.567 s](benchmarks.md) measures a warm client compiling 1,648 SMP files in three batches on a 24 GiB RTX 3090. Its [demo](../demo/README.md) requires an external source list and configured kernel tree. The fork uses separate four-level paging configurations and a different host. One warm UP run spent 1.972 s writing objects and took 2.847 s overall. It is included in the median. These measurements compare build workflows and cannot isolate GPU hardware performance.
+[Upstream's 0.567 s](benchmarks.md) measures a warm client compiling 1,648 SMP files in three batches on a 24 GiB RTX 3090. Its [demo](../demo/README.md) requires an external source list and configured kernel tree. The fork uses separate four-level paging configurations and a different host. These measurements compare build workflows and cannot isolate GPU hardware performance.
 
 The largest differences in the warm SMP profiles are in preprocessing and declaration analysis. Values are milliseconds. Radeon entries are medians by stage, so they need not sum to the median total.
 
 | Warm SMP | Preprocessing | Declarations + sorting | Parsing + IR | GPU total |
 |---|---:|---:|---:|---:|
-| RX 9070 XT | 349.8 | 431.6 | 209.9 | 1,074.3 |
+| RX 9070 XT | 225.4 | 347.5 | 207.2 | 859.8 |
+| [RX 9070 XT before tuning](https://github.com/adaster98/gpucc-hip/blob/ac6f9a3/docs/hip-linux.csv) | 349.8 | 431.6 | 209.9 | 1,074.3 |
 | RTX 3090 (upstream) | 119.7 | 174.8 | 169.1 | 514.8 |
 
 All 14 images, including both warmups, matched the GCC reference in the SQLite guest test. All seven SMP images also matched the two-CPU device and networking checks.
@@ -94,6 +95,8 @@ build/gpucc-client --daemon-stop --daemon-sock "$GPUCC_DAEMON_SOCK"
 wait "$pid"
 unset GPUCC_DAEMON_SOCK
 ```
+
+For a separate diagnostic run, set `GPUCC_TRACE=1` on the build command. Look for `TRACE-PP-SPLIT` to check macro expansion (Pass 2) and `Decl done` to check the initial declaration pass (3A). Tracing adds synchronization and changes the timings.
 
 ### Compare with the GCC reference
 

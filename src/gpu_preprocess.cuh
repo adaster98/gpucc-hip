@@ -12115,7 +12115,12 @@ inline void run_gpu_preprocessor(
     const uint32_t sm_cnt            = (uint32_t)gpu_dev_info().sm_count;
     const uint32_t max_w2            = sm_cnt * 2u;
     const uint32_t max_w16           = sm_cnt * 16u;
-    const uint32_t max_exp_w         = (gpu_dev_info().vram_bytes >= (20ULL << 30)) ? max_w16 : ((sm_cnt * 8u < 512u) ? (sm_cnt * 8u) : 512u);
+    uint32_t max_exp_w               = (gpu_dev_info().vram_bytes >= (20ULL << 30)) ? max_w16 : ((sm_cnt * 8u < 512u) ? (sm_cnt * 8u) : 512u);
+#ifdef __HIP__
+    // Header-heavy waves on gfx1201 benefit from more concurrent macro expansions.
+    if (linux_hdrs && num_tus >= 128 && gpu_dev_info().vram_bytes >= (15ULL << 30))
+        max_exp_w = max(max_exp_w, min(sm_cnt * 24u, 768u));
+#endif
     const uint32_t skel_workers      = (num_tus < max_w2) ? num_tus : max_w2;
     const uint32_t skel_scratch_sz   = 98304u;
 

@@ -26,7 +26,7 @@ os.environ.setdefault("GPUCC_DAEMON_BIN", str(root / "build/gpucc-hip"))
 includes = ("arch/x86/include arch/x86/include/generated include arch/x86/include/uapi "
             "arch/x86/include/generated/uapi include/uapi include/generated/uapi "
             "drivers/acpi/acpica lib/crypto/x86 lib/zstd lib/zstd/common")
-flags = "--arch=D --profile --batch-size 256 -mno-sse -mno-red-zone -funsigned-char -nostdinc".split()
+flags = "--arch=D --profile --batch-size 312 -mno-sse -mno-red-zone -funsigned-char -nostdinc".split()
 flags += [f"-I{kernel / d}" for d in includes.split()]
 for h in ("linux/compiler-version", "linux/kconfig", "linux/compiler_types", "generated/utsversion"):
     flags += ["-include", kernel / f"include/{h}.h"]
