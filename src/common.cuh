@@ -406,6 +406,9 @@ struct TuDesc {
     int32_t  error_code;    // 0 if ok
     uint32_t error_line;
     char     error_msg[128];
+#ifdef __HIP__
+    uint32_t decl_kcycles;
+#endif
 };
 
 struct TokenStreamSoA {

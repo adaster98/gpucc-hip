@@ -39,8 +39,8 @@ This fork adds a HIP backend for Wave32. On the RX 9070 XT, SQLite 3.47.2 compil
 |---|---:|---:|---:|---:|---:|---:|
 | SQLite 3.47 | 2 / 2 | 0.245 | **0.089** | 0.212 | 0.063 | 3.84 |
 | FFmpeg 7.1 | – / 1,891 | – | – | 0.426 | 0.215 | 7.49 |
-| Linux 6.12.6 UP | 1,093 / 695 | 1.192 | **0.756** | 0.544 | 0.246 | 11.55 |
-| Linux 6.12.6 SMP | 1,506 / 1,648 | 1.425 | **0.961** | 1.100 | 0.567 | 27.60 |
+| Linux 6.12.6 UP | 1,093 / 695 | 1.257 | **0.755** | 0.544 | 0.246 | 11.55 |
+| Linux 6.12.6 SMP | 1,506 / 1,648 | 1.457 | **0.867** | 1.100 | 0.567 | 27.60 |
 
 The Radeon FFmpeg benchmark has not been run. Cold runs start a fresh compiler. Warm runs time a client request to a running daemon, including object writes. Linux times cover the main C compilation only. The kernel configurations, file counts and hosts differ, so the rows cannot establish a GPU speed ratio.
 

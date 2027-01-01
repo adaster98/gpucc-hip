@@ -338,7 +338,7 @@ __global__ GPUCC_LAUNCH_BOUNDS(32, 7) void k_arch_d_decl_pass(
         uint32_t slot = s_slot;
         if (slot >= num_tus) break;
         uint32_t tu = d_tu_order ? d_tu_order[slot] : slot;
-        uint64_t t0 = (lane == 0 && d_trace) ? clock64() : 0ULL;
+        uint64_t t0 = lane == 0 ? clock64() : 0ULL;
         // 32-lane parallel SMEM hot-cache clear (~12 cycles!)
         for (uint32_t i = lane; i < DHC_SYM_CAP; i += 32u) s_hot.sym_meta[i] = 0u;
         for (uint32_t i = lane; i < DHC_TAG_CAP; i += 32u) s_hot.tag_len[i]  = 0u;
@@ -365,8 +365,11 @@ __global__ GPUCC_LAUNCH_BOUNDS(32, 7) void k_arch_d_decl_pass(
             d_envs[tu].hot_cache = nullptr;
             d_tu_func_counts[tu] = cnt;
             d_tus[tu].func_count = cnt;
+            uint32_t kclk = (uint32_t)((clock64() - t0) >> 10);
+#ifdef __HIP__
+            d_tus[tu].decl_kcycles = kclk;
+#endif
             if (d_trace) {
-                uint32_t kclk = (uint32_t)((clock64() - t0) >> 10);
                 if (kclk > atomicMax(d_trace + 0, kclk)) {
                     d_trace[1] = tu;
                     d_trace[2] = d_tus[tu].tok_count;

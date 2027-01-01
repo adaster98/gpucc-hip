@@ -301,6 +301,7 @@ struct DaemonVfsSnapshot {
     GpuVfs cached_vfs{};
     std::vector<int32_t> cached_tu_fids;
     std::vector<uint64_t> cached_tu_weights;
+    std::vector<uint32_t> decl_order;
     MultiPchPlan cached_pch_plan;
     uint64_t pch_sig_lo = 0;
     uint64_t pch_sig_hi = 0;
@@ -312,6 +313,7 @@ struct DaemonVfsSnapshot {
         tracked_dirs.clear();
         cached_tu_fids.clear();
         cached_tu_weights.clear();
+        decl_order.clear();
         cached_pch_plan = {};
         memset(&cached_vfs, 0, sizeof(cached_vfs));
         pch_sig_lo = 0;

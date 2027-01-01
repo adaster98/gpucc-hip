@@ -519,6 +519,17 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
     // TUs across Waves 0..W-2 (balanced VRAM & GPU load), preserving exact original `gidx` filenames!
     std::vector<uint32_t> wave_order(total_tus);
     for (uint32_t i = 0; i < total_tus; i++) wave_order[i] = i;
+#ifdef __HIP__
+    std::vector<uint32_t> decl_cost;
+    bool learn_order = daemon && daemon->vfs_snap.valid && num_waves > 1 && out_dir_fd >= 0 &&
+                       opt.arch == ARCH_D_IR_PIPELINE && (opt.compile_flags & CF_KERNEL_MODEL) &&
+                       !getenv("GPUCC_NO_TAIL_SCHED");
+    if (learn_order && daemon->vfs_snap.decl_order.empty()) decl_cost.resize(total_tus);
+    if (learn_order && decl_cost.empty()) {
+        wave_order = daemon->vfs_snap.decl_order;
+        if (getenv("GPUCC_TRACE")) fprintf(stderr, "[TRACE-DECL] Reusing measured order for %u files\n", total_tus);
+    } else
+#endif
     if (num_waves > 1 && !getenv("GPUCC_NO_TAIL_SCHED") && tu_tail_weights.size() == total_tus) {
         std::vector<uint32_t> sorted_idx(total_tus);
         for (uint32_t i = 0; i < total_tus; i++) sorted_idx[i] = i;
@@ -797,6 +808,13 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
             case ARCH_D_IR_PIPELINE: gpu_run_backend_arch_d(ts, d_tus, w_count, wp, obj_out, opt.compile_flags,
                                                             (active_pch && active_pch->num_pchs) ? active_pch : nullptr, d_tu_pch_id); break;
         }
+#ifdef __HIP__
+        if (!decl_cost.empty()) {
+            CUDA_CHECK(cudaMemcpy(h_tus.data(), d_tus, sizeof(TuDesc) * w_count, cudaMemcpyDeviceToHost));
+            for (uint32_t i = 0; i < w_count; i++)
+                decl_cost[wave_order[w_start + i]] = h_tus[i].decl_kcycles;
+        }
+#endif
         auto tw_s3 = std::chrono::high_resolution_clock::now();
 
         double this_join_ms = 0.0;
@@ -911,6 +929,24 @@ static int run_compile(const CliOpts& opt, DaemonState* daemon) {
         return 1;
     }
 
+#ifdef __HIP__
+    if (!decl_cost.empty()) {
+        // Group long declaration passes so fewer waves wait on a straggler.
+        // Fill from the cheap end whenever the running cost exceeds the mean.
+        std::stable_sort(wave_order.begin(), wave_order.end(),
+                         [&](auto a, auto b) { return decl_cost[a] > decl_cost[b]; });
+        uint64_t total = 0, sum = 0;
+        for (auto cost : decl_cost) total += cost;
+        auto first = wave_order.begin(), last = wave_order.end();
+        auto& order = daemon->vfs_snap.decl_order;
+        order.reserve(total_tus);
+        for (uint32_t i = 0; i < total_tus; i++) {
+            uint32_t id = sum * total_tus <= total * i ? *first++ : *--last;
+            order.push_back(id);
+            sum += decl_cost[id];
+        }
+    }
+#endif
     auto wall_t1 = std::chrono::high_resolution_clock::now();
     tot.total_wall_ms = std::chrono::duration<double, std::milli>(wall_t1 - wall_t0).count();
 

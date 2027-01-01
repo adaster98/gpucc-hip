@@ -43,8 +43,8 @@ Both x86-64 configurations booted from the [unmodified kernel.org release](https
 
 | Configuration | Main C files | Cold process | Warm client | Cold HIP stage | Warm HIP stage |
 |---|---:|---:|---:|---:|---:|
-| [SMP](linux-6.12.6-smp-defconfig), two CPUs | 1,506 | 1.425 s | 0.961 s | 1.660 s | 1.286 s |
-| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 1.192 s | 0.756 s | 1.439 s | 0.968 s |
+| [SMP](linux-6.12.6-smp-defconfig), two CPUs | 1,506 | 1.457 s | 0.867 s | 1.694 s | 1.172 s |
+| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 1.257 s | 0.755 s | 1.482 s | 1.262 s |
 
 Each value is the median of three runs with fresh output directories. The [raw timings](hip-linux.csv) include the separate daemon warmup. Process time covers compiling the main C list and writing objects, including client startup and IPC for warm runs. The HIP stage also compiles three vDSO sources in a fresh process, links and embeds the vDSO and checks its bytes. Both timers exclude reference preparation, the final kernel link, packaging and VM tests.
 
@@ -52,15 +52,20 @@ The previous **6.248 s** SMP median measured the cold HIP stage (5.821, 6.436 an
 
 [Upstream's 0.567 s](benchmarks.md) measures a warm client compiling 1,648 SMP files in three batches on a 24 GiB RTX 3090. Its [demo](../demo/README.md) requires an external source list and configured kernel tree. The fork uses separate four-level paging configurations and a different host. These measurements compare build workflows and cannot isolate GPU hardware performance.
 
-The largest differences in the warm SMP profiles are in preprocessing and declaration analysis. Values are milliseconds. Radeon entries are medians by stage, so they need not sum to the median total.
+The HIP daemon records GPU cycles for the initial declaration pass of each file during warmup. It groups costly files together and fills the remaining slots with cheaper files to balance each batch. A change to the tracked inputs invalidates the order. Every request still compiles all files.
+
+The three warm SMP requests took 0.779, 0.867 and 1.880 s. The last included 1.101 s of object writes. GPU time ranged from 728 to 744 ms.
+
+The table gives stage times in milliseconds. Radeon entries are medians by stage, so they need not sum to the median total.
 
 | Warm SMP | Preprocessing | Declarations + sorting | Parsing + IR | GPU total |
 |---|---:|---:|---:|---:|
-| RX 9070 XT | 225.4 | 347.5 | 207.2 | 859.8 |
+| RX 9070 XT | 194.0 | 245.9 | 213.3 | 733.9 |
+| [Before declaration scheduling](https://github.com/adaster98/gpucc-hip/blob/7677d1b/docs/hip-linux.csv) | 225.4 | 347.5 | 207.2 | 859.8 |
 | [RX 9070 XT before tuning](https://github.com/adaster98/gpucc-hip/blob/ac6f9a3/docs/hip-linux.csv) | 349.8 | 431.6 | 209.9 | 1,074.3 |
 | RTX 3090 (upstream) | 119.7 | 174.8 | 169.1 | 514.8 |
 
-All 14 images, including both warmups, matched the GCC reference in the SQLite guest test. All seven SMP images also matched the two-CPU device and networking checks.
+All 14 benchmark images, including both warmups, matched the GCC reference in the SQLite guest test. All seven SMP images also matched the two-CPU device and networking checks. Two additional SMP images built with independently warmed daemons passed both tests. The [schedule regression test](../tests/hip_decl_order.sh) checks output names and header invalidation.
 
 The [build script](../scripts/linux_hip.py) classifies each archive member by its C or assembly source and rejects unknown or ambiguous inputs. It adds the final timestamp object and rebuilds the embedded vDSO from three C files plus Kbuild assembly. Kbuild supplies generated inputs, host tools, standalone assembly, the 16-bit setup and the decompressor. GPUCC still uses its host assembler for complex inline assembly. The script extracts the kernel from bzImage and compares it byte for byte with the stripped HIP-linked ELF. Binaries can differ between builds.
 
@@ -96,7 +101,7 @@ wait "$pid"
 unset GPUCC_DAEMON_SOCK
 ```
 
-For a separate diagnostic run, set `GPUCC_TRACE=1` on the build command. Look for `TRACE-PP-SPLIT` to check macro expansion (Pass 2) and `Decl done` to check the initial declaration pass (3A). Tracing adds synchronization and changes the timings.
+Run one kernel daemon at a time on the 16 GiB card. For a separate diagnostic run, set `GPUCC_TRACE=1` on the build command. The message `[TRACE-DECL] Reusing measured order` confirms the daemon reused its schedule. Look for `TRACE-PP-SPLIT` to check macro expansion (Pass 2) and `Decl done` to check the initial declaration pass (3A). Tracing adds synchronization and changes the timings.
 
 ### Compare with the GCC reference
 

@@ -59,6 +59,7 @@ test test-hip:
 	$(GPUCC) -D__GNUC__=13 -funsigned-char tests/kernel_features_test.c -o build/test_kernel_features && ./build/test_kernel_features
 	@echo "==> Running inline asm torture suite..."
 	$(GPUCC) tests/asm_torture.c -o build/test_asm_torture && ./build/test_asm_torture
+	@if [ "$@" = test-hip ]; then bash tests/hip_decl_order.sh; fi
 	@echo "==> All test suites passed!"
 
 clean:
