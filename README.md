@@ -33,18 +33,20 @@ This fork adds a HIP backend for Wave32. On the RX 9070 XT, SQLite 3.47.2 compil
 
 [Measurements, test conditions and limitations](docs/hip.md) | [HIP build instructions](#amd-radeon-rx-9070-xt)
 
-### Upstream CUDA results
+### Compile times in seconds
 
-Measured on an **NVIDIA RTX 3090** (warm daemon via `gpucc-client`) vs. **31-vCPU AMD EPYC 7H12** (`-j32`):
+| Codebase | Files (HIP / CUDA) | RX 9070 XT cold | RX 9070 XT warm | RTX 3090 cold | RTX 3090 warm | GCC on EPYC, 32 jobs |
+|---|---:|---:|---:|---:|---:|---:|
+| SQLite 3.47 | 2 / 2 | 0.245 | **0.089** | 0.212 | 0.063 | 3.84 |
+| FFmpeg 7.1 | – / 1,891 | – | – | 0.426 | 0.215 | 7.49 |
+| Linux 6.12.6 UP | 1,093 / 695 | 1.385 | **0.967** | 0.544 | 0.246 | 11.55 |
+| Linux 6.12.6 SMP | 1,506 / 1,648 | 2.087 | **1.117** | 1.100 | 0.567 | 27.60 |
 
-| Codebase | Files | LOC | `gpucc` (RTX 3090) | `gcc -j32` (EPYC) | Speedup | Verification |
-|---|---:|---:|---:|---:|---:|---|
-| **SQLite 3.47** (amalgamation) | 2 | 294K | **~0.06 s** | ~3.8 s (`-O0`) | **~61×** | Bit-identical SQL output |
-| **FFmpeg 7.1** (pure C99) | 1,891 | 905K | **~0.21 s** | ~7.5 s (`-O0`) | **~35×** | Bit-exact `libavutil` / `swscale` |
-| **Linux 6.12.6 UP** (`x86_64`) | 695 | 614K | **~0.24 s** | ~11.6 s (`-O2`) | **~47×** | Boots live in QEMU |
-| **Linux 6.12.6 SMP** (`x86_64`) | 1,648 | 1.46M | **~0.56 s** | ~27.6 s (`-O2`) | **~49×** | Boots live in QEMU (`-smp 2`) |
+The Radeon FFmpeg benchmark has not been run. Cold runs start a fresh compiler. Warm runs time a client request to a running daemon, including object writes. Linux times cover the main C compilation only. The kernel configurations, file counts and hosts differ, so the rows cannot establish a GPU speed ratio.
 
-Also verified bit-identical against `gcc -O2` on **zlib**, **Lua 5.4**, **zstd**, and **mbedTLS**. See [docs/benchmarks.md](docs/benchmarks.md) for cold-start numbers, per-stage timings, and generated binary performance.
+The [Radeon measurements](docs/hip.md) are medians on a Ryzen 7 7800X3D host. [Upstream](docs/benchmarks.md) measured CUDA and GCC on an EPYC 7H12, using GCC `-O0` for SQLite and FFmpeg and `-O2` for Linux.
+
+Upstream also reports bit-identical output against `gcc -O2` on **zlib**, **Lua 5.4**, **zstd**, and **mbedTLS**. See [docs/benchmarks.md](docs/benchmarks.md) for cold-start numbers, per-stage timings, and generated binary performance.
 
 > [!WARNING]
 > **`gpucc` is an experimental, very early-stage implementation.** It was built as a proof of concept to explore compiling real-world C codebases on a GPU. Expect rough edges, incomplete language coverage, and breaking changes. Do not use it for production builds (unless you're in a hurry and need to compile a bootable Linux kernel within a second for whatever reason; who am I to judge).

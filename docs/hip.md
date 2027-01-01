@@ -41,14 +41,25 @@ PRAGMA integrity_check;
 
 Both x86-64 configurations booted from the [unmodified kernel.org release](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.6.tar.xz). Neither vmlinux link used GCC C objects. The [previous Linux 7.4 experiment](https://github.com/adaster98/gpucc-hip/tree/e6cb871) required a source patch and remains available in Git history.
 
-| Configuration | HIP C objects for vmlinux | Additional vDSO C inputs | HIP stage, seconds |
-|---|---:|---:|---:|
-| [SMP](linux-6.12.6-smp-defconfig), two CPUs in QEMU | 1,506 | 3 | 5.821, 6.436, 6.248 |
-| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 3 | 4.368 |
+| Configuration | Main C files | Cold process | Warm client | Cold HIP stage | Warm HIP stage |
+|---|---:|---:|---:|---:|---:|
+| [SMP](linux-6.12.6-smp-defconfig), two CPUs | 1,506 | 2.087 s | 1.117 s | 2.311 s | 1.351 s |
+| [UP](linux-6.12.6-up-defconfig), one CPU online | 1,093 | 1.385 s | 0.967 s | 1.612 s | 1.199 s |
 
-The [upstream demo](../demo/README.md) depends on a preconfigured tree and a file list outside the repository. These configurations reproduce the published boot checks. The source counts differ from upstream's 1,648 and 695, so the timings cannot be compared directly.
+Each value is the median of three runs with fresh output directories. The [raw timings](hip-linux.csv) include the separate daemon warmup. Process time covers compiling the main C list and writing objects, including client startup and IPC for warm runs. The HIP stage also compiles three vDSO sources in a fresh process, links and embeds the vDSO and checks its bytes. Both timers exclude reference preparation, the final kernel link, packaging and VM tests.
 
-The timer covers two fresh compiler processes, linking and embedding the vDSO, and checking its bytes. It excludes reference preparation, final kernel linking, packaging and VM tests. The script uses Arch D with 48 files per batch. It disables PCH reuse, identical code folding and parallel splitting within functions. Splitting could leave a reference to `convert_to_fxsr` in a configuration without IA32 emulation. Both configs use four-level paging. The five-level build faulted during early boot.
+The previous **6.248 s** SMP median measured the cold HIP stage (5.821, 6.436 and 6.248 s). With those settings even a warm client took about 5 s. The build now caches up to 20 precompiled headers, reducing SMP token processing from 695.5 million to 103.2 million. Batches of 256 files fit the 16 GiB card and reduce the batch count from 32 to six. Identical code folding and parallel function splitting are enabled. The compiler clears temporary struct layout indices before reusing a header in another batch.
+
+[Upstream's 0.567 s](benchmarks.md) measures a warm client compiling 1,648 SMP files in three batches on a 24 GiB RTX 3090. Its [demo](../demo/README.md) requires an external source list and configured kernel tree. The fork uses separate four-level paging configurations and a different host. One warm UP run spent 1.972 s writing objects and took 2.847 s overall. It is included in the median. These measurements compare build workflows and cannot isolate GPU hardware performance.
+
+The largest differences in the warm SMP profiles are in preprocessing and declaration analysis. Values are milliseconds. Radeon entries are medians by stage, so they need not sum to the median total.
+
+| Warm SMP | Preprocessing | Declarations + sorting | Parsing + IR | GPU total |
+|---|---:|---:|---:|---:|
+| RX 9070 XT | 349.8 | 431.6 | 209.9 | 1,074.3 |
+| RTX 3090 (upstream) | 119.7 | 174.8 | 169.1 | 514.8 |
+
+All 14 images, including both warmups, matched the GCC reference in the SQLite guest test. All seven SMP images also matched the two-CPU device and networking checks.
 
 The [build script](../scripts/linux_hip.py) classifies each archive member by its C or assembly source and rejects unknown or ambiguous inputs. It adds the final timestamp object and rebuilds the embedded vDSO from three C files plus Kbuild assembly. Kbuild supplies generated inputs, host tools, standalone assembly, the 16-bit setup and the decompressor. GPUCC still uses its host assembler for complex inline assembly. The script extracts the kernel from bzImage and compares it byte for byte with the stripped HIP-linked ELF. Binaries can differ between builds.
 
@@ -69,6 +80,20 @@ python3 scripts/linux_hip.py "$k" "build/$mode-hip"
 ```
 
 GCC 16 needs the explicit C dialect for the decompressor. Subsequent HIP runs can reuse the prepared tree with a fresh output directory. Each output includes the source lists, link map, unstripped ELF, vmlinux and bzImage. Resolve guest faults with `addr2line -fe build/smp-hip/vmlinux.unstripped ADDRESS`.
+
+For warm timings, start a dedicated HIP daemon and reuse the same prepared tree. The first client request populates the cache. Use the three subsequent `core gpucc-client process` lines for the warm median.
+
+```bash
+export GPUCC_DAEMON_SOCK="$PWD/build/linux-$mode-$$.sock"
+build/gpucc-hip --daemon --daemon-sock "$GPUCC_DAEMON_SOCK" &
+pid=$!
+for run in warmup 1 2 3; do
+    python3 scripts/linux_hip.py "$k" "build/$mode-$run"
+done
+build/gpucc-client --daemon-stop --daemon-sock "$GPUCC_DAEMON_SOCK"
+wait "$pid"
+unset GPUCC_DAEMON_SOCK
+```
 
 ### Compare with the GCC reference
 

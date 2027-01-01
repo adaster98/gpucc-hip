@@ -20,11 +20,13 @@ config = root / f"docs/linux-6.12.6-{mode}-defconfig"
 if Path("defconfig").read_bytes() != config.read_bytes():
     sys.exit(f"Kernel configuration differs from {config}")
 out.mkdir(parents=True)
-os.environ.update(GPUCC_NO_PCH="1", GPUCC_NO_ICF="1", GPUCC_NO_PAR_SPLIT="1")
+# Limit each wave to fit the 16 GiB Radeon with the header cache resident.
+os.environ.setdefault("GPUCC_MAX_PCHS", "20")
+os.environ.setdefault("GPUCC_DAEMON_BIN", str(root / "build/gpucc-hip"))
 includes = ("arch/x86/include arch/x86/include/generated include arch/x86/include/uapi "
             "arch/x86/include/generated/uapi include/uapi include/generated/uapi "
             "drivers/acpi/acpica lib/crypto/x86 lib/zstd lib/zstd/common")
-flags = "--arch=D --profile --batch-size 48 -mno-sse -mno-red-zone -funsigned-char -nostdinc".split()
+flags = "--arch=D --profile --batch-size 256 -mno-sse -mno-red-zone -funsigned-char -nostdinc".split()
 flags += [f"-I{kernel / d}" for d in includes.split()]
 for h in ("linux/compiler-version", "linux/kconfig", "linux/compiler_types", "generated/utsversion"):
     flags += ["-include", kernel / f"include/{h}.h"]
@@ -41,7 +43,11 @@ def compile_group(name, sources, *extra):
     dest.mkdir()
     listing = dest / "sources"
     listing.write_text("".join(f"{kernel / p}\n" for p in sources))
-    run(root / "build/gpucc-hip", *flags, *extra, "--outdir", dest, f"@{listing}")
+    client = name == "core" and os.getenv("GPUCC_DAEMON_SOCK")
+    compiler = "gpucc-client" if client else "gpucc-hip"
+    before = monotonic()
+    run(root / "build" / compiler, *flags, *extra, "--outdir", dest, f"@{listing}")
+    print(f"{name} {compiler} process: {monotonic()-before:.4f}s", flush=True)
     counts = Counter(p.stem for p in sources)
     result = {}
     for i, src in enumerate(sources):
@@ -84,7 +90,11 @@ if "R_X86_64_" in sp.check_output(["readelf", "-Wr", dbg], text=True):
     sys.exit("Dynamic relocation in vDSO")
 run("objcopy", "-S", "--remove-section", "__ex_table", dbg, so)
 image = vd / "vdso-image-64.c"
-run("arch/x86/entry/vdso/vdso2c", dbg, so, image)
+generated = out / image.name
+run("arch/x86/entry/vdso/vdso2c", dbg, so, generated)
+# Preserve the daemon's source snapshot when the embedded bytes are unchanged.
+if not image.exists() or image.read_bytes() != generated.read_bytes():
+    image.write_bytes(generated.read_bytes())
 objects = compile_group("core", sources + [timestamp], "-mcmodel=kernel")
 raw = out / "vdso.bin"
 run("objcopy", "-O", "binary", "-j", ".data..ro_after_init", objects[image.with_suffix(".o")], raw)

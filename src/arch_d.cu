@@ -114,6 +114,12 @@ __global__ void k_tag_pch_env_offsets(
     TuEnv& env = d_pch_envs[k];
     uint32_t tid = threadIdx.x;
     uint32_t bsz = blockDim.x;
+    // Deferred struct indices belong to the PCH layout pass, not the consuming wave.
+    uint32_t nt = min(env.num_types, env.max_types);
+    for (uint32_t i = tid; i < nt; i += bsz) {
+        TypeRec& t = env.types[i];
+        if (t.kind == TY_STRUCT || t.kind == TY_UNION) t.base = 0;
+    }
     auto tag = [](uint32_t& off, uint32_t len) {
         if (len > 0 && !(off & 0x80000000u)) off |= 0x40000000u;
     };
